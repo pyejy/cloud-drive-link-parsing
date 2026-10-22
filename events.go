@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -147,4 +148,19 @@ func (b *eventBridge) AddProgress(p core.AddProgress) {
 func (b *eventBridge) close() {
 	close(b.quit)
 	<-b.done
+}
+
+// humanSpeed 把字节/秒格式化成 “12.3 MB/s”。
+func humanSpeed(b int64) string {
+	f := float64(b)
+	units := []string{"B/s", "KB/s", "MB/s", "GB/s"}
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	if i == 0 {
+		return fmt.Sprintf("%d %s", b, units[0])
+	}
+	return fmt.Sprintf("%.1f %s", f, units[i])
 }

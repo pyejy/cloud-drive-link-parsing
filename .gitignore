@@ -17,3 +17,9 @@ test-w.txt
 .claude/launch.json
 # 默认下载目录
 Download/
+# 安卓编译产物
+build/android/app/src/main/jniLibs/
+build/android/app/build/
+build/android/.gradle/
+build/android/local.properties
+build/android/build/

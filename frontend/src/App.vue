@@ -14,6 +14,7 @@ import CaptchaDialog from './components/CaptchaDialog.vue'
 import type { AccountView } from '../bindings/pandl/internal/core'
 import type { TasksChanged } from '../bindings/pandl'
 import { errText, formatSpeed } from './format'
+import { isMobile, loadPlatform } from './platform'
 
 const tasks = ref<TaskView[]>([])
 const totalSpeed = ref(0)
@@ -204,6 +205,32 @@ async function takeClipboardLinks() {
   }
 }
 
+// 手机上：切回软件时看一次剪贴板（不在后台轮询），并检查存储权限
+const storageWarning = ref('')
+
+async function checkStorage() {
+  try {
+    storageWarning.value = await DownloadService.StorageStatus()
+  } catch {
+    /* 忽略 */
+  }
+}
+
+async function onVisible() {
+  if (document.visibilityState !== 'visible' || !isMobile.value) return
+  checkStorage()
+  try {
+    const links = (await DownloadService.CheckClipboard()) ?? []
+    const fresh = links.filter((l) => !shareQueue.value.some((q) => q.provider === l.provider && q.id === l.id))
+    if (fresh.length > 0) {
+      shareQueue.value.push(...fresh)
+      showToast(`从剪贴板识别到 ${fresh.length} 个分享链接`)
+    }
+  } catch {
+    /* 忽略 */
+  }
+}
+
 // 关闭窗口时的选择
 async function chooseClose(action: 'tray' | 'quit') {
   const remember = closeRemember.value
@@ -274,11 +301,17 @@ onMounted(async () => {
     rebuildIndex()
   })
   takeClipboardLinks() // 打开软件前就复制好的链接
+  await loadPlatform()
+  if (isMobile.value) {
+    document.addEventListener('visibilitychange', onVisible)
+    onVisible()
+  }
 })
 
 onUnmounted(() => {
   offs.forEach((off) => off())
   clearInterval(clock)
+  document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
 
@@ -304,7 +337,7 @@ onUnmounted(() => {
       <div class="add-bar">
         <span class="muted">保存到</span>
         <input class="dir" v-model="saveDir" :title="saveDir" />
-        <button @click="chooseDir">更改…</button>
+        <button v-if="!isMobile" @click="chooseDir">更改…</button>
         <span class="spacer"></span>
         <button @click="pasteFromClipboard">从剪贴板粘贴</button>
         <button class="primary" :disabled="adding || !linkText.trim()" @click="addLinks">解析并下载</button>
@@ -312,6 +345,7 @@ onUnmounted(() => {
       <ul v-if="addErrors.length" class="errors">
         <li v-for="(e, i) in addErrors" :key="i">{{ e }}</li>
       </ul>
+      <p v-if="storageWarning" class="storage-warning">{{ storageWarning }}</p>
     </section>
 
     <section class="list panel">
@@ -338,6 +372,7 @@ onUnmounted(() => {
           :key="t.id"
           :task="t"
           :now="t.retryAt ? now : 0"
+          :mobile="isMobile"
           @pause="pauseTask"
           @resume="resumeTask"
           @remove="askRemove"
@@ -534,5 +569,44 @@ header {
   border-radius: 8px;
   max-width: 80%;
   z-index: 20;
+}
+.storage-warning {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(217, 119, 6, 0.12);
+  color: var(--warn);
+  font-size: 13px;
+}
+/* 手机竖屏 */
+@media (max-width: 600px) {
+  .app {
+    padding: 8px 8px 10px;
+    gap: 8px;
+  }
+  header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .stats {
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .add {
+    padding: 8px;
+  }
+  .dir {
+    flex: 1 1 100%;
+  }
+  .toolbar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .toolbar button {
+    padding: 4px 8px;
+    font-size: 13px;
+  }
 }
 </style>

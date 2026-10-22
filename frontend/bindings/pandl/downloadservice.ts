@@ -49,6 +49,13 @@ export function CancelCaptcha(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * CheckClipboard 立即看一次剪贴板，返回新出现的分享链接（手机上在切回软件时调用，不在后台轮询）。
+ */
+export function CheckClipboard(): $CancellablePromise<share$0.Link[] | null> {
+    return $Call.ByID(3787513935);
+}
+
+/**
  * ChooseDirectory 弹出选择文件夹对话框，取消时返回空字符串。
  */
 export function ChooseDirectory(current: string): $CancellablePromise<string> {
@@ -161,6 +168,13 @@ export function PendingCaptchas(): $CancellablePromise<core$0.CaptchaView[] | nu
 }
 
 /**
+ * Platform 返回运行平台（windows、android 等），界面据此隐藏手机上用不了的功能。
+ */
+export function Platform(): $CancellablePromise<string> {
+    return $Call.ByID(3858757746);
+}
+
+/**
  * PollQRLogin 查询扫码结果。
  */
 export function PollQRLogin(provider: string, id: string): $CancellablePromise<core$0.QRPoll> {
@@ -228,6 +242,13 @@ export function ShareDownloadNote(sessionID: string): $CancellablePromise<string
  */
 export function StartQRLogin(provider: string): $CancellablePromise<core$0.QRView> {
     return $Call.ByID(3895986405, provider);
+}
+
+/**
+ * StorageStatus 检查下载目录能不能写入；不能写时返回给用户看的原因（为空表示正常）。
+ */
+export function StorageStatus(): $CancellablePromise<string> {
+    return $Call.ByID(3366741896);
 }
 
 export function SubmitCaptcha(id: string, code: string): $CancellablePromise<void> {

@@ -103,6 +103,48 @@ public class MainActivity extends AppCompatActivity {
 
         // Load the application
         loadApplication();
+
+        // PanDL：申请通知权限（下载时的前台通知）和存储权限（保存到“下载/PanDL”）
+        requestPanDLPermissions();
+    }
+
+    private static final int PANDL_PERMISSION_REQUEST = 7100;
+
+    /** 申请运行时权限；申请完（或不需要申请）后再引导开启“所有文件访问权限”。 */
+    private void requestPanDLPermissions() {
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.POST_NOTIFICATIONS");
+        }
+        if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT < 30
+                && checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.WRITE_EXTERNAL_STORAGE");
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), PANDL_PERMISSION_REQUEST);
+        } else {
+            askAllFilesAccess();
+        }
+    }
+
+    /** Android 11+：把文件存到公共“下载”文件夹需要“所有文件访问权限”，只在第一次启动时引导一次。 */
+    private void askAllFilesAccess() {
+        if (Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager()) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("pandl", MODE_PRIVATE);
+        if (prefs.getBoolean("askedAllFiles", false)) return;
+        prefs.edit().putBoolean("askedAllFiles", true).apply();
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (Exception e2) {
+                Log.e(TAG, "cannot open all-files-access settings", e2);
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -302,6 +344,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PANDL_PERMISSION_REQUEST) {
+            askAllFilesAccess();
+            return;
+        }
         if (requestCode == CAMERA_PERMISSION_REQUEST) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 launchCameraCapture(pendingCaptureIsVideo);

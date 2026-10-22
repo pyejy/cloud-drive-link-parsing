@@ -1,6 +1,6 @@
 # PanDL 网盘下载器
 
-解析百度网盘、夸克网盘、123云盘、Mega 等平台的分享链接并直接下载的桌面软件（之后会出安卓版）。
+解析百度网盘、夸克网盘、123云盘、Mega 等平台的分享链接并直接下载的软件，有电脑版（Windows）和安卓版。
 设计方案见 [docs/设计方案.md](docs/设计方案.md)。
 继续开发或与 Claude Code/Codex 交接前，请先读 [docs/交接记录.md](docs/交接记录.md)，其中记录了接手基线、本轮改动、验证结果和未完成事项。两者即使在同一 APP 中运行，也不共享会话记忆。
 最新进展见 [第五轮交接记录](docs/交接记录-第五轮.md)：电脑版 0.5.0 打包与实机验收、安卓版进展。百度验证码见 [第四轮](docs/交接记录-第四轮.md)，转存恢复见 [第三轮](docs/交接记录-第三轮.md)，真实分享验证见 [第二轮](docs/交接记录-第二轮.md)。
@@ -15,7 +15,7 @@
 | M3 | 百度网盘：扫码登录 + 分享直接下载（免转存），SVIP 实测跑满宽带 | ✅ 完成 |
 | M4 | 夸克网盘：扫码登录 + 临时转存下载（通用框架） | ✅ 完成（别人的分享已实测：转存 → 下载 → 自动删除） |
 | M5 | 打磨与打包：托盘、剪贴板监听、大文件夹批量、下载后校验、123 转存回退、百度验证码、打包 0.5.0 | ✅ 完成（桌面实机验收通过；百度转存回退暂不做，原因见下） |
-| M6 | 安卓版 | 待开始 |
+| M6 | 安卓版：前台服务下载、存储权限、Keystore 加密账号、手机布局，打包 APK | 🟡 首个 APK 已编译（`bin/PanDL-0.5.0.apk`），还没有在真机上运行验证 |
 
 已具备：
 - **链接识别**：粘贴整段分享文案，自动找出百度、夸克、123、Mega 链接和提取码（`?pwd=` 或“提取码：xxxx”），一次可以粘贴多个
@@ -53,6 +53,17 @@
 - 默认下载到程序所在项目文件夹下的 `Download\`（即 `D:\Claude\Cloud Drive Link Parsing\Download`），可在设置里修改
 - 环境变量 `PANDL_DATA_DIR`、`PANDL_DOWNLOAD_DIR` 可以改这两个位置（测试或便携使用）
 
+### 安卓版
+
+安装 `bin\PanDL-0.5.0.apk`（同时支持普通手机 arm64 和模拟器 x86_64）。
+
+- 第一次打开会申请“通知”权限（后台下载时通知栏显示进度），并跳到系统设置请你打开“所有文件访问权限”
+  （下载的文件保存在手机的 `下载/PanDL` 文件夹）。没有这个权限时主界面会提示，也可以在设置里换成别的目录
+- 登录：二维码就显示在手机上，先截屏，再在网盘 App 的「扫一扫」里选相册中的截图识别（也可以用“粘贴凭证”）
+- 下载时通知栏常驻“PanDL 正在下载”，切到后台或锁屏也会继续；全部下完通知自动消失
+- 账号凭证用 Android Keystore 保管的密钥加密，保存在应用私有目录；任务和设置也在私有目录，卸载即删除
+- 复制了分享链接后切回 PanDL，会自动弹出解析窗口（手机上不在后台读剪贴板）
+
 ## 开发
 
 需要：Go 1.27+、Node.js、Wails v3 命令行（`go install github.com/wailsapp/wails/v3/cmd/wails3@latest`）。
@@ -68,12 +79,17 @@ go run ./cmd/pandl-cli open "<分享文案>"                  # 命令行解析�
 go run ./cmd/pandl-cli get -out <目录> "<分享文案>"        # 命令行下载整个分享
 go run ./cmd/pandl-check -input test-w.txt -provider baidu -number 3 -app-login -download  # 有界实测：小文件最多2MiB，大文件采样64KiB
 go build -tags server -o bin/pandl-server.exe .           # 服务器模式：界面在浏览器里打开（默认 8080 端口，WAILS_SERVER_PORT 可改）
+bash scripts/build-android.sh                              # 在 Windows 上编译安卓 APK（需要 Android SDK + NDK + JDK，见脚本开头说明）
 ```
 
 ## 目录结构
 
 ```
 main.go / service.go     Wails 外壳：窗口、给界面调用的方法、事件转发（只转发，不含业务逻辑）
+desktop.go               电脑版专用：托盘、关闭询问、单实例、剪贴板轮询
+mobile_android.go        安卓专用：前台服务、私有数据目录、下载目录、Keystore 加密账号
+build/android/           安卓工程（Gradle、Java 外壳、图标、权限）
+scripts/                 编译脚本（build-android.sh）
 internal/core/           核心层：串起链接识别、分享解析、下载队列（电脑版和安卓版共用）
 internal/share/          分享链接的通用定义 + 链接与提取码识别
 internal/engine/         下载引擎：多连接分段、续传、重试、链接刷新、限速、AES-CTR 解密、下载后校验

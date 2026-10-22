@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,7 @@ func (s *DownloadService) ServiceStartup(ctx context.Context, options applicatio
 		DataDir:     dataDir,
 		Defaults:    config.Defaults(defaultDownloadDir()),
 		Events:      s.events,
+		Protector:   platformProtector(dataDir), // nil 表示用本平台默认（Windows 为 DPAPI）
 	})
 	if err != nil {
 		return err
@@ -182,6 +184,36 @@ func (s *DownloadService) SaveSettings(st config.Settings) (config.Settings, err
 
 // ---------------- 系统相关 ----------------
 
+// Platform 返回运行平台（windows、android 等），界面据此隐藏手机上用不了的功能。
+func (s *DownloadService) Platform() string { return runtime.GOOS }
+
+// CheckClipboard 立即看一次剪贴板，返回新出现的分享链接（手机上在切回软件时调用，不在后台轮询）。
+func (s *DownloadService) CheckClipboard() []share.Link {
+	out := []share.Link{}
+	if s.app == nil || !s.core.Queue.Settings().ClipboardWatch {
+		return out
+	}
+	if text, ok := s.app.Clipboard.Text(); ok {
+		out = append(out, s.core.ClipboardLinks(text)...)
+	}
+	return out
+}
+
+// StorageStatus 检查下载目录能不能写入；不能写时返回给用户看的原因（为空表示正常）。
+func (s *DownloadService) StorageStatus() string {
+	dir := s.core.Queue.Settings().DownloadDir
+	if err := os.MkdirAll(dir, 0o755); err == nil {
+		f, err := os.CreateTemp(dir, ".pandl-check-*")
+		if err == nil {
+			name := f.Name()
+			f.Close()
+			os.Remove(name)
+			return ""
+		}
+	}
+	return storagePermissionHint(dir)
+}
+
 // TakeClipboardLinks 取走剪贴板里识别到的新分享链接（取走后清空）。
 func (s *DownloadService) TakeClipboardLinks() []share.Link {
 	s.clipMu.Lock()
@@ -271,6 +303,9 @@ func appDataDir() (string, error) {
 	if d := os.Getenv("PANDL_DATA_DIR"); d != "" {
 		return d, nil
 	}
+	if d := platformDataDir(); d != "" {
+		return d, nil
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("找不到用户数据目录：%w", err)
@@ -283,6 +318,9 @@ func appDataDir() (string, error) {
 // 可用环境变量 PANDL_DOWNLOAD_DIR 指定。
 func defaultDownloadDir() string {
 	if d := os.Getenv("PANDL_DOWNLOAD_DIR"); d != "" {
+		return d
+	}
+	if d := platformDownloadDir(); d != "" {
 		return d
 	}
 	if exe, err := os.Executable(); err == nil {

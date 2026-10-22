@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { DownloadService } from '../../bindings/pandl'
 import type { Settings } from '../../bindings/pandl/internal/config'
 import { errText } from '../format'
+import { isMobile } from '../platform'
 
 const props = defineProps<{ settings: Settings }>()
 const emit = defineEmits<{ close: []; saved: [s: Settings] }>()
@@ -48,7 +49,7 @@ async function save() {
         <span>默认下载目录</span>
         <div class="inline">
           <input v-model="form.downloadDir" />
-          <button @click="browse">浏览…</button>
+          <button v-if="!isMobile" @click="browse">浏览…</button>
         </div>
       </label>
       <label>
@@ -72,7 +73,7 @@ async function save() {
         <span>代理地址（如 127.0.0.1:7890，留空不使用，重启后生效）</span>
         <input v-model="form.proxy" placeholder="不使用代理" />
       </label>
-      <label>
+      <label v-if="!isMobile">
         <span>点窗口右上角的关闭按钮时</span>
         <select v-model="form.closeAction">
           <option value="">每次询问</option>

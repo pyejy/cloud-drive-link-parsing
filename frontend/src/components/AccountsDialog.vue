@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { DownloadService } from '../../bindings/pandl'
 import type { AccountView, QRView } from '../../bindings/pandl/internal/core'
 import { errText } from '../format'
+import { isMobile } from '../platform'
 
 const props = defineProps<{ focus?: string }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
@@ -179,7 +180,8 @@ onUnmounted(() => {
   <div class="mask" @click.self="emit('close')">
     <div class="dialog">
       <h3>账号</h3>
-      <p class="muted small">登录凭证只加密保存在这台电脑上（绑定当前 Windows 用户），不会上传到任何地方。</p>
+      <p v-if="isMobile" class="muted small">登录凭证只加密保存在这台手机上（密钥由系统的安全存储保管），不会上传到任何地方。</p>
+      <p v-else class="muted small">登录凭证只加密保存在这台电脑上（绑定当前 Windows 用户），不会上传到任何地方。</p>
 
       <div v-for="a in accounts" :key="a.provider" class="account">
         <div class="line">
@@ -211,6 +213,7 @@ onUnmounted(() => {
           </div>
           <div class="qr-info">
             <p>{{ qr?.hint || '请扫码登录' }}</p>
+            <p v-if="isMobile" class="small">在本机上登录：先截屏保存这个二维码，再打开网盘 App 的「扫一扫」，选择相册里的截图识别。</p>
             <p :class="{ ok: qrState === 'scanned' }">{{ stateText[qrState] || '' }}</p>
             <div class="row-btns">
               <button v-if="qrState === 'expired' || qrState === 'rejected' || error" class="primary" @click="startQR(a.provider)">刷新二维码</button>

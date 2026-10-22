@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { TaskView } from '../../bindings/pandl/internal/queue'
 import { formatBytes, formatETA, formatSpeed, percent, providerName } from '../format'
 
-const props = defineProps<{ task: TaskView; now: number }>()
+const props = defineProps<{ task: TaskView; now: number; mobile?: boolean }>()
 const emit = defineEmits<{
   pause: [id: string]
   resume: [id: string]
@@ -75,7 +75,7 @@ const sizeText = computed(() => {
       <button v-else-if="t.status === 'paused'" @click="emit('resume', t.id)">继续</button>
       <button v-else-if="t.status === 'failed'" @click="emit('resume', t.id)">重试</button>
       <button v-if="t.status === 'completed'" @click="emit('openFile', t.id)">打开</button>
-      <button @click="emit('openFolder', t.id)">文件夹</button>
+      <button v-if="!mobile" @click="emit('openFolder', t.id)">文件夹</button>
       <button class="danger" @click="emit('remove', t)">删除</button>
     </div>
   </div>

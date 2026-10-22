@@ -6,6 +6,7 @@ import * as Ev from '../../bindings/events'
 import type { Entry, Link } from '../../bindings/pandl/internal/share'
 import type { OpenResult } from '../../bindings/pandl/internal/core'
 import { errText, formatBytes } from '../format'
+import { isMobile } from '../platform'
 
 const props = defineProps<{
   link: Link
@@ -286,7 +287,7 @@ onUnmounted(() => {
         <div class="footer">
           <span class="muted">保存到</span>
           <input class="dir" v-model="saveDir" :title="saveDir" />
-          <button @click="chooseDir">更改…</button>
+          <button v-if="!isMobile" @click="chooseDir">更改…</button>
         </div>
         <p v-if="adding" class="muted">
           正在读取文件夹…<template v-if="walk">已读取 {{ walk.folders }} 个文件夹，找到 {{ walk.files }} 个文件</template>
