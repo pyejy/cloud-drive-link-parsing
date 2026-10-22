@@ -4,6 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "test:captcha": "node --test tests/captcha.test.mjs",
+    "test:share-dialog": "node --test tests/share-dialog-lifecycle.test.mjs",
     "dev": "vite",
     "build:dev": "vue-tsc && vite build --minify false --mode development",
     "build": "vue-tsc && vite build --mode production",

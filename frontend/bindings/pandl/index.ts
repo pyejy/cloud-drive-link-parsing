@@ -5,3 +5,7 @@ import * as DownloadService from "./downloadservice.js";
 export {
     DownloadService
 };
+
+export type {
+    TasksChanged
+} from "./models.js";

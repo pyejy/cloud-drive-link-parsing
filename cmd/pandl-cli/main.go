@@ -47,6 +47,8 @@ func main() {
 		debugBaiduVIP()
 	case "debug-quark-temp":
 		debugQuarkTemp()
+	case "debug-hash":
+		debugHash(text, *pwd, *match)
 	case "debug-quark-resolve":
 		debugQuarkResolve(text, *pwd)
 	case "debug-baidu-resolve":

@@ -3,7 +3,9 @@
 
 export type {
     AccountView,
+    AddProgress,
     AddResult,
+    CaptchaView,
     OpenResult,
     QRPoll,
     QRView

@@ -58,7 +58,7 @@ async function save() {
       <label>
         <span>每个任务的连接数</span>
         <input type="number" min="1" max="64" v-model="form.connsPerTask" />
-        <small>连接越多通常越快。以后接入网盘时会按平台和会员等级自动调整（非会员开太多连接容易被风控）。</small>
+        <small>连接越多通常越快。部分网盘会按会员等级自动减少（例如百度网盘非会员只用 1 个连接，避免被风控）。</small>
       </label>
       <label>
         <span>全局限速（KB/s，0 表示不限速）</span>
@@ -71,6 +71,18 @@ async function save() {
       <label>
         <span>代理地址（如 127.0.0.1:7890，留空不使用，重启后生效）</span>
         <input v-model="form.proxy" placeholder="不使用代理" />
+      </label>
+      <label>
+        <span>点窗口右上角的关闭按钮时</span>
+        <select v-model="form.closeAction">
+          <option value="">每次询问</option>
+          <option value="tray">最小化到托盘（继续下载）</option>
+          <option value="quit">退出程序（下次打开自动继续下载）</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" v-model="form.clipboardWatch" />
+        <span>复制了网盘分享链接时，自动弹出解析窗口</span>
       </label>
       <p v-if="error" class="error">{{ error }}</p>
       <div class="buttons">
@@ -117,6 +129,14 @@ label > span {
 small {
   color: var(--muted);
   font-size: 12px;
+}
+label.check {
+  flex-direction: row;
+  align-items: center;
+}
+label.check > span {
+  color: inherit;
+  font-size: 14px;
 }
 .inline {
   display: flex;

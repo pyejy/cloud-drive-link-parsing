@@ -54,6 +54,9 @@ const sizeText = computed(() => {
         <span class="status">{{ statusText }}</span>
         <span v-if="t.status === 'failed' && t.error" class="error" :title="t.error">{{ t.error }}</span>
         <span v-if="t.status === 'running' && t.conns > 0" class="muted">{{ t.conns }} 个连接</span>
+        <span v-if="t.status === 'completed' && t.verified" class="ok" :title="`已按网盘提供的 ${t.verified} 校验，文件完整`">
+          ✓ {{ t.verified }} 校验通过
+        </span>
       </div>
     </div>
     <div class="progress-col">
@@ -86,6 +89,13 @@ const sizeText = computed(() => {
   align-items: center;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+  /* 任务很多时，屏幕外的行不渲染 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
+}
+.ok {
+  color: var(--ok);
+  flex-shrink: 0;
 }
 .name {
   font-weight: 500;

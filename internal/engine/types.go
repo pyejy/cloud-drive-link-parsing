@@ -28,7 +28,10 @@ type Source struct {
 	Decrypt func(offset int64) cipher.Stream
 	// Verify 不为 nil 时，下载完成后用它校验文件是否完整（返回错误表示文件损坏）。
 	Verify func(ctx context.Context, path string) error
-	// Persist 不为空时，队列会用它替换任务里保存的平台信息并立即存盘
+	// VerifyName 是校验方式的简短说明（如 “MD5”），校验通过后显示给用户。
+	VerifyName string
+	// Persist 不为空时，队列会用它替换任务里保存的平台信息并同步存盘。
+	// 临时文件 ID 应在获得时先通过 PersistSource 保存，不必等待整个 Resolve 结束。
 	// （例如临时转存后得到的文件 ID，下次获取地址时原样传回，善后时据此删除）。
 	Persist json.RawMessage
 }

@@ -9,17 +9,27 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "add:progress".
+ */
+export const AddProgress = "add:progress";
+
+/**
+ * Name of the custom event "clipboard:links".
+ */
+export const ClipboardLinks = "clipboard:links";
+
+/**
  * Name of the custom event "progress".
  */
 export const Progress = "progress";
 
 /**
- * Name of the custom event "task:removed".
+ * Name of the custom event "tasks:changed".
  */
-export const TaskRemoved = "task:removed";
+export const TasksChanged = "tasks:changed";
 
 /**
- * Name of the custom event "task:updated".
+ * Name of the custom event "window:close-requested".
  */
-export const TaskUpdated = "task:updated";
+export const WindowCloseRequested = "window:close-requested";
 

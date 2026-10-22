@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { DownloadService } from '../../bindings/pandl'
+import * as Ev from '../../bindings/events'
 import type { Entry, Link } from '../../bindings/pandl/internal/share'
 import type { OpenResult } from '../../bindings/pandl/internal/core'
 import { errText, formatBytes } from '../format'
@@ -52,6 +54,14 @@ const adding = ref(false)
 const pwdInput = ref<HTMLInputElement | null>(null)
 
 let opening: { cancel(): void } | null = null
+let addingCall: { cancel(): void } | null = null
+const walk = ref<{ folders: number; files: number } | null>(null) // 读取文件夹的进度
+
+const offProgress = Events.On(Ev.AddProgress, (ev) => {
+  if (adding.value && ev.data.sessionId === result.value?.sessionId) {
+    walk.value = { folders: ev.data.folders, files: ev.data.files }
+  }
+})
 
 async function open(password: string) {
   phase.value = 'loading'
@@ -186,26 +196,40 @@ async function chooseDir() {
 async function download() {
   if (!result.value || picked.value.length === 0) return
   adding.value = true
+  walk.value = null
   errorText.value = ''
+  const p = DownloadService.AddShareTasks(result.value.sessionId, picked.value, saveDir.value)
+  addingCall = p
   try {
-    const r = await DownloadService.AddShareTasks(result.value.sessionId, picked.value, saveDir.value)
+    const r = await p
     emit('added', (r.added ?? []).length, r.errors ?? [])
     close()
   } catch (e) {
-    errorText.value = errText(e)
+    errorText.value = addingCall ? errText(e) : '已停止添加'
   } finally {
     adding.value = false
+    addingCall = null
   }
+}
+
+// 停止读取文件夹（还没有加入任何任务）
+function stopAdding() {
+  const p = addingCall
+  addingCall = null
+  p?.cancel()
 }
 
 function close() {
   opening?.cancel()
+  stopAdding()
   emit('close')
 }
 
 onMounted(() => open(props.link.pwd || ''))
 onUnmounted(() => {
+  offProgress()
   opening?.cancel()
+  addingCall?.cancel()
   if (result.value?.sessionId) DownloadService.CloseShare(result.value.sessionId).catch(() => {})
 })
 </script>
@@ -264,6 +288,10 @@ onUnmounted(() => {
           <input class="dir" v-model="saveDir" :title="saveDir" />
           <button @click="chooseDir">更改…</button>
         </div>
+        <p v-if="adding" class="muted">
+          正在读取文件夹…<template v-if="walk">已读取 {{ walk.folders }} 个文件夹，找到 {{ walk.files }} 个文件</template>
+          <button class="small-btn" @click="stopAdding">停止</button>
+        </p>
         <p v-if="errorText" class="error">{{ errorText }}</p>
       </template>
 
@@ -277,7 +305,7 @@ onUnmounted(() => {
           :disabled="adding || picked.length === 0 || !!result?.downloadNote"
           @click="download"
         >
-          下载选中
+          {{ adding ? '正在添加…' : '下载选中' }}
         </button>
       </div>
     </div>

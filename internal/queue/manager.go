@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -35,33 +36,38 @@ func (removeCause) Error() string { return "用户删除" }
 
 // Options 是创建 Manager 的参数。
 type Options struct {
-	DataDir  string          // 保存任务列表和设置的目录
-	Defaults config.Settings // 默认设置
-	Events   EventSink
+	CaptchaHandler engine.CaptchaHandler
+	DataDir        string          // 保存任务列表和设置的目录
+	Defaults       config.Settings // 默认设置
+	Events         EventSink
 }
 
 // Manager 管理所有下载任务。所有方法都可以并发调用。
 type Manager struct {
-	dataDir  string
-	defaults config.Settings
-	events   EventSink
-	client   *http.Client
-	limiter  *engine.RateLimiter
+	captchaHandler engine.CaptchaHandler
+	dataDir        string
+	defaults       config.Settings
+	events         EventSink
+	client         *http.Client
+	limiter        *engine.RateLimiter
 
-	mu         sync.Mutex
-	settings   config.Settings
-	resolvers  map[string]Resolver
-	tasks      map[string]*Task
-	order      []string
-	jobs       map[string]*job
-	timers     map[string]*time.Timer
-	cleanups   []Cleanup // 失败待重试的善后工作（例如删除网盘里的临时文件）
-	started    bool
-	closed     bool
-	saveClosed bool
-	bg         sync.WaitGroup // 后台善后协程
+	mu             sync.Mutex
+	settings       config.Settings
+	resolvers      map[string]Resolver
+	tasks          map[string]*Task
+	order          []string
+	jobs           map[string]*job
+	timers         map[string]*time.Timer
+	cleanups       []Cleanup // 失败待重试的善后工作（例如删除网盘里的临时文件）
+	cleanupRunning bool      // 正在重试的清理记录仍留在 cleanups，防止崩溃丢失
+	started        bool
+	closed         bool
+	saveClosed     bool
+	bg             sync.WaitGroup // 后台善后协程
 
-	saveCh      chan []byte
+	saveCh      chan struct{} // 通知后台协程“有修改要存盘”
+	saveMu      sync.Mutex    // 串行写 tasks.json；取得它前必须先取得 mu（最终关闭除外）
+	dirty       bool          // 有还没存盘的修改
 	saverDone   chan struct{}
 	stopTick    chan struct{}
 	tickDone    chan struct{}
@@ -87,17 +93,18 @@ func New(opts Options) (*Manager, error) {
 		return nil, fmt.Errorf("无法创建数据目录：%w", err)
 	}
 	m := &Manager{
-		dataDir:   opts.DataDir,
-		defaults:  opts.Defaults,
-		events:    opts.Events,
-		resolvers: map[string]Resolver{},
-		tasks:     map[string]*Task{},
-		jobs:      map[string]*job{},
-		timers:    map[string]*time.Timer{},
-		saveCh:    make(chan []byte, 1),
-		saverDone: make(chan struct{}),
-		stopTick:  make(chan struct{}),
-		tickDone:  make(chan struct{}),
+		captchaHandler: opts.CaptchaHandler,
+		dataDir:        opts.DataDir,
+		defaults:       opts.Defaults,
+		events:         opts.Events,
+		resolvers:      map[string]Resolver{},
+		tasks:          map[string]*Task{},
+		jobs:           map[string]*job{},
+		timers:         map[string]*time.Timer{},
+		saveCh:         make(chan struct{}, 1),
+		saverDone:      make(chan struct{}),
+		stopTick:       make(chan struct{}),
+		tickDone:       make(chan struct{}),
 	}
 	if m.events == nil {
 		m.events = nopSink{}
@@ -204,9 +211,11 @@ func (m *Manager) Close() {
 		<-m.saverDone
 	}
 	if data != nil {
+		m.saveMu.Lock() // 所有任务、后台清理和 saver 均已结束，再写最终快照。
 		if err := fsutil.WriteFileAtomic(m.tasksPath(), data); err != nil {
 			log.Printf("保存任务列表失败：%v", err)
 		}
+		m.saveMu.Unlock()
 	}
 }
 
@@ -214,6 +223,36 @@ func (m *Manager) Close() {
 func (m *Manager) Add(req AddRequest) (TaskView, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	v, err := m.addLocked(req)
+	if err != nil {
+		return v, err
+	}
+	m.saveLocked()
+	m.scheduleLocked()
+	return v, nil
+}
+
+// AddBatch 一次添加多个任务（比逐个 Add 快很多）。errs 和 reqs 一一对应，成功的为 nil。
+func (m *Manager) AddBatch(reqs []AddRequest) (added []TaskView, errs []error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	errs = make([]error, len(reqs))
+	for i, req := range reqs {
+		v, err := m.addLocked(req)
+		if err != nil {
+			errs[i] = err
+			continue
+		}
+		added = append(added, v)
+	}
+	if len(added) > 0 {
+		m.saveLocked()
+		m.scheduleLocked()
+	}
+	return added, errs
+}
+
+func (m *Manager) addLocked(req AddRequest) (TaskView, error) {
 	if m.closed {
 		return TaskView{}, errors.New("程序正在退出")
 	}
@@ -239,10 +278,9 @@ func (m *Manager) Add(req AddRequest) (TaskView, error) {
 	}
 	m.tasks[t.ID] = t
 	m.order = append(m.order, t.ID)
-	m.saveLocked()
-	m.events.TaskUpdated(m.viewLocked(t))
-	m.scheduleLocked()
-	return m.viewLocked(t), nil
+	v := m.viewLocked(t)
+	m.events.TaskUpdated(v)
+	return v, nil
 }
 
 // List 按添加顺序返回所有任务。
@@ -374,11 +412,37 @@ func (m *Manager) ResumeAll() {
 func (m *Manager) ClearCompleted() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, id := range append([]string(nil), m.order...) {
-		if t := m.tasks[id]; t.Status == StatusCompleted {
-			m.removeLocked(t, true, false)
+	keep := make([]string, 0, len(m.order))
+	for _, id := range m.order {
+		t := m.tasks[id]
+		if t.Status != StatusCompleted {
+			keep = append(keep, id)
+			continue
+		}
+		m.finishInBackgroundLocked(t)
+		delete(m.tasks, id)
+		m.events.TaskRemoved(id)
+	}
+	if len(keep) != len(m.order) {
+		m.order = keep
+		m.saveLocked()
+	}
+}
+
+// RetryFailed 重试所有失败的任务，返回重试的数量。
+func (m *Manager) RetryFailed() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, id := range m.order {
+		if t := m.tasks[id]; t.Status == StatusFailed && m.resumeLocked(t) {
+			n++
 		}
 	}
+	if n > 0 {
+		m.scheduleLocked()
+	}
+	return n
 }
 
 // Settings 返回当前设置。
@@ -446,6 +510,7 @@ func (m *Manager) startLocked(t *Task) {
 func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 	m.mu.Lock()
 	res := m.resolvers[t.Provider]
+	name := t.Name
 	conns := t.Conns
 	if conns <= 0 {
 		conns = m.settings.ConnsPerTask
@@ -455,6 +520,12 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 	if res == nil {
 		return engine.Permanent(fmt.Errorf("不支持的平台：%s", t.Provider))
 	}
+	if m.captchaHandler != nil {
+		ctx = engine.WithCaptchaHandler(ctx, func(ctx context.Context, c engine.Captcha) (string, error) {
+			c.Prompt = name + "：" + c.Prompt
+			return m.captchaHandler(ctx, c)
+		})
+	}
 
 	// 平台适配器可以汇报当前阶段（例如“正在转存到网盘”），界面会显示出来
 	ctx = engine.WithPhaseReporter(ctx, func(text string) {
@@ -463,17 +534,37 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 		m.events.TaskUpdated(m.viewLocked(t))
 		m.mu.Unlock()
 	})
-	// resolve 每次都用任务里最新的平台信息，并把平台要求保存的新信息（如临时转存的文件 ID）立即存盘
+	// 临时转存信息属于恢复所必需的数据，不能等待普通进度的 250ms 合并写盘。
+	// durable 仅在同步写成功后更新，避免 Provider 的早期回调和最终 Persist 重复刷盘。
+	var durable json.RawMessage // 由 m.mu 保护
+	persist := func(raw json.RawMessage) error {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if !json.Valid(raw) {
+			return engine.Permanent(errors.New("临时转存记录不是有效的 JSON"))
+		}
+		if bytes.Equal(durable, raw) {
+			return nil
+		}
+		t.Source = append(json.RawMessage(nil), raw...)
+		m.saveLocked() // 保存失败也保留内存记录，后续普通存盘/退出时仍可再次尝试。
+		if err := m.flushLocked(); err != nil {
+			return engine.Permanent(fmt.Errorf("无法保存临时转存记录：%w", err))
+		}
+		durable = append(json.RawMessage(nil), raw...)
+		return nil
+	}
+	ctx = engine.WithSourcePersister(ctx, persist)
+	// 每次解析均使用最新的平台信息；兼容只返回 Source.Persist 的旧适配器。
 	resolve := func(ctx context.Context, refresh bool) (*engine.Source, error) {
 		m.mu.Lock()
 		cur := t.Source
 		m.mu.Unlock()
 		s, err := res.Resolve(ctx, cur, refresh)
 		if s != nil && len(s.Persist) > 0 {
-			m.mu.Lock()
-			t.Source = s.Persist
-			m.saveLocked()
-			m.mu.Unlock()
+			if perr := persist(s.Persist); perr != nil {
+				return nil, perr
+			}
 		}
 		return s, err
 	}
@@ -544,7 +635,9 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 		j.phase = "正在校验"
 		m.events.TaskUpdated(m.viewLocked(t))
 		m.mu.Unlock()
-		if err := src.Verify(ctx, partial); err != nil {
+		verified := src.VerifyName
+		vctx := engine.WithVerifyReporter(ctx, func(name string) { verified = name })
+		if err := src.Verify(vctx, partial); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err() // 校验时被暂停：下次继续时会重新校验
 			}
@@ -556,6 +649,9 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 			m.mu.Unlock()
 			return engine.ErrCorrupted
 		}
+		m.mu.Lock()
+		t.Verified = verified
+		m.mu.Unlock()
 	}
 	if err := m.finalize(t); err != nil {
 		return err
@@ -589,33 +685,25 @@ func (m *Manager) addCleanupLocked(provider string, source json.RawMessage, err 
 
 // finishInBackgroundLocked 在后台对已删除的任务做善后。
 func (m *Manager) finishInBackgroundLocked(t *Task) {
-	f, ok := m.resolvers[t.Provider].(Finisher)
+	_, ok := m.resolvers[t.Provider].(Finisher)
 	if !ok || t.Cleaned {
 		return
 	}
 	t.Cleaned = true
-	provider, source := t.Provider, t.Source
-	m.bg.Add(1)
-	go func() {
-		defer m.bg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := f.Finish(ctx, source); err != nil {
-			m.mu.Lock()
-			m.addCleanupLocked(provider, source, err)
-			m.mu.Unlock()
-		}
-	}()
+	// 先把清理意图加入持久化状态，再删除任务。首次清理中断也能在重启后重试。
+	m.cleanups = append(m.cleanups, Cleanup{Provider: t.Provider, Source: t.Source})
+	m.saveLocked()
+	m.retryCleanupsLocked()
 }
 
 // retryCleanupsLocked 在后台重试所有待清理的善后工作（最多重试 50 次）。
 func (m *Manager) retryCleanupsLocked() {
-	if len(m.cleanups) == 0 || m.closed {
+	if len(m.cleanups) == 0 || m.closed || m.cleanupRunning {
 		return
 	}
-	pending := m.cleanups
-	m.cleanups = nil
-	m.saveLocked()
+	// 重试成功前保留记录，持久化与 Sweep 都仍能看到它。并发新增的记录会追加到尾部。
+	pending := append([]Cleanup(nil), m.cleanups...)
+	m.cleanupRunning = true
 	m.bg.Add(1)
 	go func() {
 		defer m.bg.Done()
@@ -640,7 +728,8 @@ func (m *Manager) retryCleanupsLocked() {
 			}
 		}
 		m.mu.Lock()
-		m.cleanups = append(m.cleanups, failed...)
+		m.cleanups = append(failed, m.cleanups[len(pending):]...)
+		m.cleanupRunning = false
 		m.saveLocked()
 		m.mu.Unlock()
 	}()
@@ -818,6 +907,7 @@ func (m *Manager) viewLocked(t *Task) TaskView {
 		CreatedAt:  t.CreatedAt,
 		FinishedAt: t.FinishedAt,
 		RetryAt:    t.RetryAt,
+		Verified:   t.Verified,
 	}
 	if j := m.jobs[t.ID]; j != nil {
 		v.Phase = j.phase
@@ -920,10 +1010,10 @@ func (m *Manager) marshalLocked() []byte {
 	for _, id := range m.order {
 		list = append(list, m.tasks[id])
 	}
-	data, err := json.MarshalIndent(struct {
+	data, err := json.Marshal(struct {
 		Tasks    []*Task   `json:"tasks"`
 		Cleanups []Cleanup `json:"cleanups,omitempty"`
-	}{list, m.cleanups}, "", " ")
+	}{list, m.cleanups})
 	if err != nil {
 		log.Printf("序列化任务列表失败：%v", err)
 		return nil
@@ -931,32 +1021,60 @@ func (m *Manager) marshalLocked() []byte {
 	return data
 }
 
-// saveLocked 把任务列表交给后台协程写盘（只保留最新的一份，不阻塞）。
+// saveInterval 是两次写盘之间的最短间隔：期间的多次修改合并成一次写盘（任务很多时很重要）。
+const saveInterval = 250 * time.Millisecond
+
+// flushLocked 在持有 mu 时同步写入最新快照。先持有 mu 再取 saveMu，
+// 保证旧的后台快照写完后才写新状态，也不允许后台稍后用旧快照覆盖它。
+func (m *Manager) flushLocked() error {
+	if m.saveClosed {
+		return errors.New("任务存储已关闭")
+	}
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	data := m.marshalLocked()
+	if data == nil {
+		return errors.New("无法序列化任务列表")
+	}
+	if err := fsutil.WriteFileAtomic(m.tasksPath(), data); err != nil {
+		return err
+	}
+	m.dirty = false
+	return nil
+}
+
+// saveLocked 标记任务列表需要存盘，由后台协程合并后写盘（不阻塞）。
 func (m *Manager) saveLocked() {
 	if m.saveClosed || !m.started {
 		return
 	}
-	data := m.marshalLocked()
-	if data == nil {
-		return
-	}
+	m.dirty = true
 	select {
-	case m.saveCh <- data:
-	default:
-		select { // 有一份还没写的旧数据：换成最新的
-		case <-m.saveCh:
-		default:
-		}
-		m.saveCh <- data
+	case m.saveCh <- struct{}{}:
+	default: // 已经通知过了
 	}
 }
 
 func (m *Manager) saver() {
 	defer close(m.saverDone)
-	for data := range m.saveCh {
-		if err := fsutil.WriteFileAtomic(m.tasksPath(), data); err != nil {
-			log.Printf("保存任务列表失败：%v", err)
+	for range m.saveCh {
+		m.mu.Lock()
+		if !m.dirty || m.saveClosed {
+			m.mu.Unlock()
+			continue
 		}
+		// 必须在快照前取得写锁；不能先拿旧快照，等同步存盘后再覆盖它。
+		m.saveMu.Lock()
+		data := m.marshalLocked()
+		m.dirty = false
+		m.mu.Unlock()
+		if data != nil {
+			if err := fsutil.WriteFileAtomic(m.tasksPath(), data); err != nil {
+				log.Printf("保存任务列表失败：%v", err)
+			}
+		}
+		m.saveMu.Unlock()
+		time.Sleep(saveInterval)
 	}
 }
 

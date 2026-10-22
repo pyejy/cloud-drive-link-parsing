@@ -106,4 +106,9 @@ export interface TaskView {
      * 自动重试的时间（毫秒时间戳），0 表示不会自动重试
      */
     "retryAt": number;
+
+    /**
+     * 校验通过时的校验方式（如 “MD5”），空表示没有校验
+     */
+    "verified": string;
 }

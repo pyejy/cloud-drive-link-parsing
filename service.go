@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -20,6 +22,15 @@ import (
 type DownloadService struct {
 	core   *core.Core
 	events *eventBridge
+
+	app      *application.App
+	win      *application.WebviewWindow
+	tray     *application.SystemTray
+	quitting atomic.Bool
+	stopClip chan struct{}
+
+	clipMu    sync.Mutex
+	clipLinks []share.Link // 剪贴板里识别到、界面还没取走的分享链接
 }
 
 // ServiceStartup 在程序启动时调用。
@@ -29,10 +40,12 @@ func (s *DownloadService) ServiceStartup(ctx context.Context, options applicatio
 		return err
 	}
 	s.events = newEventBridge()
+	s.events.onProgress = s.trayUpdater()
 	c, err := core.New(core.Options{
-		DataDir:  dataDir,
-		Defaults: config.Defaults(defaultDownloadDir()),
-		Events:   s.events,
+		Interactive: true,
+		DataDir:     dataDir,
+		Defaults:    config.Defaults(defaultDownloadDir()),
+		Events:      s.events,
 	})
 	if err != nil {
 		return err
@@ -40,11 +53,23 @@ func (s *DownloadService) ServiceStartup(ctx context.Context, options applicatio
 	_ = os.MkdirAll(c.Queue.Settings().DownloadDir, 0o755) // 先建好下载目录，选择目录时能直接定位
 	c.Start()
 	s.core = c
+	if s.app != nil {
+		s.stopClip = make(chan struct{})
+		go s.watchClipboard(s.stopClip)
+	}
 	return nil
 }
 
+// PendingCaptchas 返回待人工输入的验证码，不暴露平台凭证。
+func (s *DownloadService) PendingCaptchas() []core.CaptchaView { return s.core.PendingCaptchas() }
+func (s *DownloadService) SubmitCaptcha(id, code string) error { return s.core.SubmitCaptcha(id, code) }
+func (s *DownloadService) CancelCaptcha(id string) error       { return s.core.CancelCaptcha(id) }
+
 // ServiceShutdown 在程序退出时调用：保存进度，下次启动自动继续。
 func (s *DownloadService) ServiceShutdown() error {
+	if s.stopClip != nil {
+		close(s.stopClip)
+	}
 	if s.core != nil {
 		s.core.Close()
 	}
@@ -140,6 +165,9 @@ func (s *DownloadService) ResumeAll() { s.core.Queue.ResumeAll() }
 // ClearCompleted 清除已完成的任务（不删文件）。
 func (s *DownloadService) ClearCompleted() { s.core.Queue.ClearCompleted() }
 
+// RetryFailed 重试所有失败的任务，返回重试的数量。
+func (s *DownloadService) RetryFailed() int { return s.core.Queue.RetryFailed() }
+
 // GetSettings 返回当前设置。
 func (s *DownloadService) GetSettings() config.Settings { return s.core.Queue.Settings() }
 
@@ -153,6 +181,44 @@ func (s *DownloadService) SaveSettings(st config.Settings) (config.Settings, err
 }
 
 // ---------------- 系统相关 ----------------
+
+// TakeClipboardLinks 取走剪贴板里识别到的新分享链接（取走后清空）。
+func (s *DownloadService) TakeClipboardLinks() []share.Link {
+	s.clipMu.Lock()
+	defer s.clipMu.Unlock()
+	out := s.clipLinks
+	s.clipLinks = nil
+	if out == nil {
+		out = []share.Link{}
+	}
+	return out
+}
+
+// HideToTray 把窗口藏到托盘（下载继续）。
+func (s *DownloadService) HideToTray() {
+	if s.win != nil {
+		s.win.Hide()
+	}
+}
+
+// Quit 退出程序。没下完的任务下次打开时自动继续。
+func (s *DownloadService) Quit() {
+	s.quitting.Store(true)
+	if s.app != nil {
+		s.app.Quit()
+	}
+}
+
+// unfinishedCount 返回还没下载完的任务数（正在下载或排队中）。
+func (s *DownloadService) unfinishedCount() int {
+	n := 0
+	for _, t := range s.core.Queue.List() {
+		if t.Status == queue.StatusRunning || t.Status == queue.StatusQueued {
+			n++
+		}
+	}
+	return n
+}
 
 // ChooseDirectory 弹出选择文件夹对话框，取消时返回空字符串。
 func (s *DownloadService) ChooseDirectory(current string) (string, error) {
@@ -246,41 +312,4 @@ func nearestExistingDir(p string) string {
 		p = parent
 	}
 	return ""
-}
-
-// eventBridge 把队列事件异步转发给界面，界面卡顿不会拖慢下载。
-type eventBridge struct {
-	ch   chan func()
-	done chan struct{}
-}
-
-func newEventBridge() *eventBridge {
-	b := &eventBridge{ch: make(chan func(), 4096), done: make(chan struct{})}
-	go func() {
-		defer close(b.done)
-		for f := range b.ch {
-			f()
-		}
-	}()
-	return b
-}
-
-func (b *eventBridge) emit(name string, data any) {
-	if app := application.Get(); app != nil {
-		app.Event.Emit(name, data)
-	}
-}
-
-func (b *eventBridge) TaskUpdated(v queue.TaskView) { b.ch <- func() { b.emit("task:updated", v) } }
-func (b *eventBridge) TaskRemoved(id string)        { b.ch <- func() { b.emit("task:removed", id) } }
-func (b *eventBridge) Progress(p queue.Progress) {
-	select { // 进度事件很频繁，队列满时丢弃（下一次会再推送）
-	case b.ch <- func() { b.emit("progress", p) }:
-	default:
-	}
-}
-
-func (b *eventBridge) close() {
-	close(b.ch)
-	<-b.done
 }

@@ -2,9 +2,7 @@ package pan123
 
 import (
 	"context"
-	"crypto/md5"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 
@@ -30,20 +27,26 @@ type taskSource struct {
 	S3KeyFlag string `json:"s3KeyFlag"`
 	Size      int64  `json:"size"`
 	Name      string `json:"name"`
+	InSubdir  bool   `json:"inSubdir,omitempty"` // 文件在分享的子文件夹里（转存时要用）
+
+	TempFileID    int64  `json:"tempFileId,omitempty"`    // 临时转存到自己网盘后的文件 ID（下载完删除）
+	TempS3KeyFlag string `json:"tempS3KeyFlag,omitempty"` // 临时文件的 S3KeyFlag
 }
 
 // Resolver 实现 queue.Resolver：用登录令牌获取分享文件的下载地址（不需要转存）。
 type Resolver struct {
-	client     *http.Client
-	noRedirect *http.Client
-	accounts   *account.Store
+	client       *http.Client
+	noRedirect   *http.Client
+	accounts     *account.Store
+	temp         tempCache
+	transferGate chan struct{} // 转存串行化；下载仍可并发，等待转存时可取消
 }
 
 // NewResolver 创建 123云盘下载地址解析器。
 func NewResolver(client *http.Client, accounts *account.Store) *Resolver {
 	nr := *client
 	nr.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Resolver{client: client, noRedirect: &nr, accounts: accounts}
+	return &Resolver{client: client, noRedirect: &nr, accounts: accounts, transferGate: make(chan struct{}, 1)}
 }
 
 var md5Re = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
@@ -59,46 +62,75 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 		return nil, engine.Permanent(errors.New(needLoginNote))
 	}
 	var wrapped string
+	var persist json.RawMessage
+	// 转存成功后即由任务持有临时文件。后续取地址或跳转失败时，也要让队列保存 ID，
+	// 重试时复用这个文件，删除任务时再通过 Finisher 清理，避免重复转存和漏删。
+	failed := func(err error) (*engine.Source, error) {
+		if len(persist) == 0 {
+			return nil, err
+		}
+		return &engine.Source{Persist: persist}, err
+	}
 	var err error
-	if owner := ownerUID(ts.S3KeyFlag); owner != "" && owner == acc.UID {
+	if ts.TempFileID != 0 {
+		// 之前已经临时转存过：直接用临时文件，不重复转存
+		wrapped, err = r.ownDownload(ctx, acc.Token, ts.TempFileID, ts.TempS3KeyFlag, ts)
+	} else if owner := ownerUID(ts.S3KeyFlag); owner != "" && owner == acc.UID {
 		// 分享里的文件就在自己的网盘里：按“下载自己的文件”处理，不消耗分享提取流量
-		wrapped, err = r.downloadInfo(ctx, "/file/download_info", map[string]any{
-			"driveId": 0, "etag": ts.Etag, "fileId": ts.FileID, "fileName": ts.Name,
-			"s3keyFlag": ts.S3KeyFlag, "size": ts.Size, "type": 0,
-		}, acc.Token)
+		wrapped, err = r.ownDownload(ctx, acc.Token, ts.FileID, ts.S3KeyFlag, ts)
 	} else {
-		wrapped, err = r.downloadInfo(ctx, "/share/download/info", map[string]any{
-			"shareKey": ts.ShareKey, "SharePwd": ts.SharePwd, "etag": ts.Etag,
-			"fileId": ts.FileID, "s3keyFlag": ts.S3KeyFlag, "size": ts.Size,
-		}, acc.Token)
+		if !ForceTransfer {
+			wrapped, err = r.downloadInfo(ctx, "/share/download/info", map[string]any{
+				"shareKey": ts.ShareKey, "SharePwd": ts.SharePwd, "etag": ts.Etag,
+				"fileId": ts.FileID, "s3keyFlag": ts.S3KeyFlag, "size": ts.Size,
+			}, acc.Token)
+		}
+		if ForceTransfer || isCode(err, codeNoTraffic) {
+			// 分享者的提取流量不够：临时转存到自己网盘再下载（消耗你自己的下载流量）
+			var tts taskSource
+			tts, err = r.transfer(ctx, acc.Token, acc.UID, ts)
+			if tts.TempFileID != 0 {
+				persist, _ = json.Marshal(tts)
+			}
+			if err == nil {
+				wrapped, err = r.ownDownload(ctx, acc.Token, tts.TempFileID, tts.TempS3KeyFlag, tts)
+			}
+		}
 	}
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	link, err := r.follow(ctx, unwrapParams(wrapped))
 	if err != nil {
-		return nil, err
+		return failed(err)
 	}
 	lu, err := url.Parse(link)
 	if err != nil {
-		return nil, fmt.Errorf("下载地址格式不对：%w", err)
+		return failed(fmt.Errorf("下载地址格式不对：%w", err))
 	}
 	h := http.Header{}
 	h.Set("User-Agent", ua)
 	h.Set("Referer", lu.Scheme+"://"+lu.Host+"/")
-	src := &engine.Source{URL: link, Header: h, Size: ts.Size, FileName: ts.Name}
+	src := &engine.Source{URL: link, Header: h, Size: ts.Size, FileName: ts.Name, Persist: persist}
 	if md5Re.MatchString(ts.Etag) {
 		want := strings.ToLower(ts.Etag)
-		src.Verify = func(ctx context.Context, p string) error { return verifyMD5(ctx, p, want) }
+		src.Verify = engine.VerifyMD5(want)
+		src.VerifyName = "MD5"
 	}
 	return src, nil
 }
 
+// ownDownload 获取自己网盘里某个文件的下载地址。
+func (r *Resolver) ownDownload(ctx context.Context, token string, fileID int64, s3KeyFlag string, ts taskSource) (string, error) {
+	return r.downloadInfo(ctx, "/file/download_info", map[string]any{
+		"driveId": 0, "etag": ts.Etag, "fileId": fileID, "fileName": ts.Name,
+		"s3keyFlag": s3KeyFlag, "size": ts.Size, "type": 0,
+	}, token)
+}
+
 // 123 的错误码说明（补充接口返回文字不够清楚的情况）。
 var codeHints = map[int]string{
-	5113: "123 规定下载别人的分享会消耗分享者的「提取流量包」，分享者的流量不够了。" +
-		"可以先在 123云盘 App 或网页里把文件「保存到我的网盘」再下载（免费用户每月有 10GB 网盘下载流量）；" +
-		"软件将在后续版本自动完成“临时转存 → 下载 → 自动删除”",
+	5113: "123 规定下载别人的分享会消耗分享者的「提取流量包」，分享者的流量不够了",
 }
 
 // downloadInfo 调用获取下载地址的接口，返回（可能包了一层的）下载地址。
@@ -117,7 +149,7 @@ func (r *Resolver) downloadInfo(ctx context.Context, path string, body map[strin
 		if hint := codeHints[res.Code]; hint != "" {
 			msg += "。" + hint
 		}
-		return "", engine.Permanent(errors.New(msg))
+		return "", engine.Permanent(&codeError{res.Code, msg})
 	}
 	var d map[string]any
 	if err := json.Unmarshal(res.Data, &d); err != nil {
@@ -203,32 +235,4 @@ func (r *Resolver) follow(ctx context.Context, link string) (string, error) {
 	default:
 		return "", &engine.HTTPError{Code: resp.StatusCode, Status: resp.Status}
 	}
-}
-
-// verifyMD5 校验下载的文件和 123 记录的 MD5（Etag）是否一致。
-func verifyMD5(ctx context.Context, path, want string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	h := md5.New()
-	buf := make([]byte, 1<<20)
-	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		n, err := f.Read(buf)
-		h.Write(buf[:n])
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("MD5 不一致（%s ≠ %s）", got, want)
-	}
-	return nil
 }

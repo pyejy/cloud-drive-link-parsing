@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc64"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -214,6 +216,8 @@ func newFakeQuark(t *testing.T) *fakeQuark {
 			w.WriteHeader(http.StatusPreconditionFailed) // 真实夸克：没有 __puus 返回 412
 			return
 		}
+		// 真实夸克（阿里云 OSS）在响应头里给出整个文件的 CRC64
+		w.Header().Set("X-Oss-Hash-Crc64ecma", strconv.FormatUint(crc64.Checksum(f.content, crc64.MakeTable(crc64.ECMA)), 10))
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(f.content))
 	})
 	f.srv = httptest.NewServer(mux)
@@ -286,6 +290,18 @@ func TestTransferDownloadAndCleanup(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(out); !bytes.Equal(got, f.content) {
 		t.Fatal("下载内容不一致")
+	}
+	if src.Verify == nil || src.VerifyName != "CRC64" {
+		t.Fatalf("应按下载服务器给出的 CRC64 校验：%q", src.VerifyName)
+	}
+	if err := src.Verify(ctx, out); err != nil {
+		t.Fatalf("完整的文件应校验通过：%v", err)
+	}
+	bad, _ := os.ReadFile(out)
+	bad[len(bad)/2] ^= 1
+	os.WriteFile(out, bad, 0o644)
+	if err := src.Verify(ctx, out); err == nil {
+		t.Fatal("损坏的文件应校验失败")
 	}
 
 	// 地址过期后刷新：用已保存的临时文件，不重复转存

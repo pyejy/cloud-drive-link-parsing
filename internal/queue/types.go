@@ -24,6 +24,8 @@ const partialExt = ".pandl"
 
 // Resolver 由各平台适配器实现：根据任务里保存的平台信息给出下载地址。
 // refresh 为 true 表示上次给的地址已失效。
+// 解析失败但已产生临时转存文件时，可同时返回仅含 Persist 的 Source 和 error；
+// 队列先保存 Persist 再处理错误，后续重试/删除仍能复用或清理该临时文件。
 type Resolver interface {
 	Resolve(ctx context.Context, source json.RawMessage, refresh bool) (*engine.Source, error)
 }
@@ -74,7 +76,8 @@ type Task struct {
 	CreatedAt   int64           `json:"createdAt"`
 	FinishedAt  int64           `json:"finishedAt,omitempty"`
 	State       engine.State    `json:"state"`
-	Cleaned     bool            `json:"cleaned,omitempty"` // 善后（如删除临时转存的文件）已做或已交给待清理清单
+	Cleaned     bool            `json:"cleaned,omitempty"`  // 善后（如删除临时转存的文件）已做或已交给待清理清单
+	Verified    string          `json:"verified,omitempty"` // 下载后校验通过时的校验方式（如 “MD5”），空表示平台没有提供校验信息
 }
 
 // TaskView 是给界面显示的任务信息。
@@ -94,7 +97,8 @@ type TaskView struct {
 	Conns      int    `json:"conns"` // 正在传输的连接数
 	CreatedAt  int64  `json:"createdAt"`
 	FinishedAt int64  `json:"finishedAt"`
-	RetryAt    int64  `json:"retryAt"` // 自动重试的时间（毫秒时间戳），0 表示不会自动重试
+	RetryAt    int64  `json:"retryAt"`  // 自动重试的时间（毫秒时间戳），0 表示不会自动重试
+	Verified   string `json:"verified"` // 校验通过时的校验方式（如 “MD5”），空表示没有校验
 }
 
 // ProgressItem 是一个运行中任务的实时进度。

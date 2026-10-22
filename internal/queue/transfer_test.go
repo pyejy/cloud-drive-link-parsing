@@ -18,11 +18,12 @@ import (
 type transferResolver struct {
 	url string
 
-	mu        sync.Mutex
-	transfers int
-	finished  []string
-	failNext  int // Finish 先失败几次
-	swept     [][]json.RawMessage
+	mu              sync.Mutex
+	transfers       int
+	finished        []string
+	failNext        int // Finish 先失败几次
+	resolveFailures int // 转存成功后，解析地址先失败几次
+	swept           [][]json.RawMessage
 }
 
 type tsrc struct {
@@ -41,6 +42,15 @@ func (r *transferResolver) Resolve(ctx context.Context, raw json.RawMessage, ref
 		s.Temp = "T-" + s.Name
 		r.mu.Unlock()
 		persist, _ = json.Marshal(s)
+	}
+	r.mu.Lock()
+	fail := r.resolveFailures > 0
+	if fail {
+		r.resolveFailures--
+	}
+	r.mu.Unlock()
+	if fail {
+		return &engine.Source{Persist: persist}, errors.New("转存成功，但下载地址暂时不可用")
 	}
 	return &engine.Source{URL: r.url, Size: -1, Persist: persist}, nil
 }
@@ -132,4 +142,54 @@ func defaultsFor(dl string) config.Settings {
 	s := config.Defaults(dl)
 	s.ConnsPerTask = 2
 	return s
+}
+
+func TestTransferResolveFailureSurvivesRestart(t *testing.T) {
+	for _, action := range []string{"重试下载", "删除任务"} {
+		t.Run(action, func(t *testing.T) {
+			data := randBytes(128 << 10)
+			srv := httptest.NewServer(&fileServer{data: data})
+			defer srv.Close()
+			dataDir, dlDir := t.TempDir(), t.TempDir()
+			def := defaultsFor(dlDir)
+			def.MaxAutoRetries = 0
+			r := &transferResolver{url: srv.URL, resolveFailures: 1}
+			m, err := New(Options{DataDir: dataDir, Defaults: def})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			m.Register("xfer", r)
+			m.Start()
+			v := addT(t, m, "失败后保留")
+			waitFor(t, "解析失败", func() bool { return status(m, v.ID) == StatusFailed })
+			m.Close() // 强制落盘，再用新 Manager 读取，不能仅依靠内存中的记录。
+
+			m2, err := New(Options{DataDir: dataDir, Defaults: def})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m2.Close()
+			m2.Register("xfer", r)
+			m2.Start()
+			if action == "重试下载" {
+				if err := m2.Resume(v.ID); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, "重试完成", func() bool { return status(m2, v.ID) == StatusCompleted })
+				got, err := m2.Get(v.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sameFile(t, got.FilePath, data)
+			} else if err := m2.Remove(v.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "临时文件被清理", func() bool { _, finished, _ := r.snapshot(); return len(finished) == 1 })
+			transfers, finished, _ := r.snapshot()
+			if transfers != 1 || len(finished) != 1 || finished[0] != "T-失败后保留" {
+				t.Fatalf("重启后应复用或清理原临时文件：transfers=%d finished=%v", transfers, finished)
+			}
+		})
+	}
 }

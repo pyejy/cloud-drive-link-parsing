@@ -10,7 +10,6 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
-	"time"
 
 	"pandl/internal/account"
 	"pandl/internal/engine"
@@ -79,6 +78,9 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	jar, _ := cookiejar.New(nil)
 	seedCookies(jar, pan, acc.Cookies)
 	c := &http.Client{Transport: r.client.Transport, Jar: jar, Timeout: r.client.Timeout}
+	do := func(ctx context.Context, method, u string, form url.Values, referer string, out any) error {
+		return r.do(ctx, c, method, u, form, referer, out)
+	}
 	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, referer, nil); err == nil {
 		req.Header.Set("User-Agent", ua)
 		if resp, err := c.Do(req); err == nil {
@@ -92,21 +94,11 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	// 1. 有提取码时先校验，拿到 randsk（证明输过提取码）
 	randsk := ""
 	if ts.Pwd != "" {
-		u := fmt.Sprintf("%s/share/verify?surl=%s&t=%d&channel=chunlei&web=1&app_id=250528&clienttype=0",
-			baseURL, url.QueryEscape(surl), time.Now().UnixMilli())
-		var v struct {
-			Errno  int    `json:"errno"`
-			Randsk string `json:"randsk"`
-		}
-		form := url.Values{"pwd": {ts.Pwd}, "vcode": {""}, "vcode_str": {""}}
-		if err := r.do(ctx, c, http.MethodPost, u, form, baseURL+"/share/init?surl="+surl, &v); err != nil {
-			return nil, err
-		}
-		if err := errnoError(v.Errno, true); err != nil {
+		var err error
+		randsk, err = verifyPassword(ctx, c, do, surl, ts.Pwd)
+		if err != nil {
 			return nil, engine.Permanent(err)
 		}
-		randsk = v.Randsk
-		jar.SetCookies(pan, []*http.Cookie{{Name: "BDCLND", Value: randsk, Path: "/"}})
 	}
 
 	// 2. 取 bdstoken（网页版请求都带它；不带时分享下载接口会返回 9019 need verify）
@@ -164,8 +156,23 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 			Size  flexInt `json:"size"`
 		} `json:"list"`
 	}
-	if err := r.do(ctx, c, http.MethodPost, u, form, referer, &sd); err != nil {
-		return nil, err
+	for attempt := 0; ; attempt++ {
+		sd.Errno, sd.List = 0, nil
+		if err := r.do(ctx, c, http.MethodPost, u, form, referer, &sd); err != nil {
+			return nil, err
+		}
+		if sd.Errno != -20 {
+			break
+		}
+		if attempt >= 3 {
+			return nil, engine.Permanent(errors.New("百度验证码连续验证失败，请重试任务"))
+		}
+		code, token, err := requestCaptcha(ctx, c, do, "share", referer, attempt)
+		if err != nil {
+			return nil, err
+		}
+		form.Set("vcode_input", code)
+		form.Set("vcode_str", token)
 	}
 	if sd.Errno != 0 {
 		if sd.Errno == -6 {
@@ -204,7 +211,27 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	if !acc.IsVIP {
 		src.MaxConns = 1 // 非会员本来就被百度限速，多连接还容易触发风控
 	}
+	setVerify(ctx, r.client, src)
 	return src, nil
+}
+
+// setVerify 读取下载服务器给出的校验值（Content-MD5 和 x-bs-meta-crc32），下完用它校验。
+// 读不到时照常下载，只是不校验。
+func setVerify(ctx context.Context, client *http.Client, src *engine.Source) {
+	resp, err := engine.ProbeHeaders(ctx, client, src.URL, src.Header)
+	if err != nil {
+		return
+	}
+	md5 := strings.ToLower(strings.TrimSpace(resp.Get("Content-Md5")))
+	crc, hasCRC := engine.ParseUint(resp.Get("X-Bs-Meta-Crc32"), 32)
+	switch {
+	case engine.IsMD5(md5) && hasCRC:
+		src.Verify, src.VerifyName = engine.VerifyMD5OrCRC32(md5, uint32(crc)), "MD5"
+	case engine.IsMD5(md5):
+		src.Verify, src.VerifyName = engine.VerifyMD5(md5), "MD5"
+	case hasCRC:
+		src.Verify, src.VerifyName = engine.VerifyCRC32(uint32(crc)), "CRC32"
+	}
 }
 
 // maxChunk 是百度下载地址单次请求允许的最大字节数。

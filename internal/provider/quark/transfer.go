@@ -102,7 +102,7 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	if ts.TempFID != "" {
 		link, err := r.downloadURL(ctx, cookie, ts.TempFID)
 		if err == nil {
-			return r.source(ts, link, cookie, nil), nil
+			return r.source(ctx, ts, link, cookie, nil), nil
 		}
 		if !isGone(err) {
 			return nil, err
@@ -156,7 +156,7 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 		if err != nil {
 			return nil, err
 		}
-		return r.source(ts, link, cookie, nil), nil
+		return r.source(ctx, ts, link, cookie, nil), nil
 	}
 	if err := apiErr(&sr, "转存"); err != nil {
 		return nil, engine.Permanent(err) // 例如空间不足、分享已失效：重试没用
@@ -173,22 +173,34 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	}
 	ts.TempFID = fid
 	persist, _ := json.Marshal(ts)
+	if err := engine.PersistSource(ctx, persist); err != nil {
+		return &engine.Source{Persist: persist}, err
+	}
 
 	engine.ReportPhase(ctx, "正在获取下载地址")
 	link, err := r.downloadURL(ctx, cookie, fid)
 	if err != nil {
-		_ = r.delete(context.WithoutCancel(ctx), cookie, fid) // 尽量不留下临时文件；删不掉的启动时会被扫描清理
-		return nil, err
+		// 由队列持有临时文件，重试复用，删除任务时清理；不能尽力删除后丢弃 ID。
+		return &engine.Source{Persist: persist}, err
 	}
-	return r.source(ts, link, cookie, persist), nil
+	return r.source(ctx, ts, link, cookie, persist), nil
 }
 
-func (r *Resolver) source(ts taskSource, link, cookie string, persist json.RawMessage) *engine.Source {
+func (r *Resolver) source(ctx context.Context, ts taskSource, link, cookie string, persist json.RawMessage) *engine.Source {
 	h := http.Header{}
 	h.Set("User-Agent", pcUA)
 	h.Set("Cookie", cookie)
 	h.Set("Referer", panBase+"/")
-	return &engine.Source{URL: link, Header: h, Size: ts.Size, FileName: ts.Name, Persist: persist}
+	src := &engine.Source{URL: link, Header: h, Size: ts.Size, FileName: ts.Name, Persist: persist}
+	// 夸克的下载服务器（阿里云 OSS）会在响应头里给出整个文件的 CRC64，下完用它校验。
+	// 注意：夸克接口里的 md5 字段和文件真实的 MD5 对不上，不能用。
+	if resp, err := engine.ProbeHeaders(ctx, r.client, link, h); err == nil {
+		if v, ok := engine.ParseUint(resp.Get("X-Oss-Hash-Crc64ecma"), 64); ok {
+			src.Verify = engine.VerifyCRC64(v)
+			src.VerifyName = "CRC64"
+		}
+	}
+	return src
 }
 
 // shareToken 用登录状态和新的分享令牌重新列出文件所在文件夹，取到这个文件最新的文件令牌。

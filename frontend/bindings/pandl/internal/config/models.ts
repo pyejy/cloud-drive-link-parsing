@@ -34,4 +34,14 @@ export interface Settings {
      * 代理地址，如 127.0.0.1:7890；空表示不用（重启后生效）
      */
     "proxy": string;
+
+    /**
+     * 复制了网盘分享链接时自动弹出解析窗口
+     */
+    "clipboardWatch": boolean;
+
+    /**
+     * 点关闭按钮时：CloseAsk 询问、CloseToTray 最小化到托盘、CloseQuit 退出
+     */
+    "closeAction": string;
 }

@@ -33,11 +33,39 @@ export interface AccountView {
 }
 
 /**
+ * AddProgress 是添加分享文件时读取文件夹的进度（大文件夹要读一会儿）。
+ */
+export interface AddProgress {
+    "sessionId": string;
+
+    /**
+     * 已读取的文件夹数
+     */
+    "folders": number;
+
+    /**
+     * 已找到的文件数
+     */
+    "files": number;
+}
+
+/**
  * AddResult 是添加任务的结果。
  */
 export interface AddResult {
     "added": queue$0.TaskView[] | null;
     "errors": string[] | null;
+}
+
+/**
+ * CaptchaView 供外壳查询；验证码只驻留内存，过期/取消/退出后即移除。
+ */
+export interface CaptchaView {
+    "id": string;
+    "provider": string;
+    "prompt": string;
+    "image": string;
+    "expiresAt": number;
 }
 
 /**

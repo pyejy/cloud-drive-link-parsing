@@ -320,10 +320,11 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	}
 	name, _ := decryptAttrs(res.At, aesKey)
 	return &engine.Source{
-		URL:      res.G,
-		Size:     res.S,
-		FileName: name,
-		Decrypt:  func(off int64) cipher.Stream { return engine.NewCTRAt(block, iv, off) },
-		Verify:   func(ctx context.Context, p string) error { return verifyFile(ctx, p, key) },
+		URL:        res.G,
+		Size:       res.S,
+		FileName:   name,
+		Decrypt:    func(off int64) cipher.Stream { return engine.NewCTRAt(block, iv, off) },
+		Verify:     func(ctx context.Context, p string) error { return verifyFile(ctx, p, key) },
+		VerifyName: "Mega MAC",
 	}, nil
 }

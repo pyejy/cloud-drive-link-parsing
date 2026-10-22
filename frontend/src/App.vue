@@ -10,7 +10,9 @@ import TaskRow from './components/TaskRow.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import AccountsDialog from './components/AccountsDialog.vue'
+import CaptchaDialog from './components/CaptchaDialog.vue'
 import type { AccountView } from '../bindings/pandl/internal/core'
+import type { TasksChanged } from '../bindings/pandl'
 import { errText, formatSpeed } from './format'
 
 const tasks = ref<TaskView[]>([])
@@ -21,17 +23,21 @@ const linkText = ref('')
 const saveDir = ref('')
 const addErrors = ref<string[]>([])
 const adding = ref(false)
-const filter = ref<'all' | 'active' | 'done'>('all')
+const filter = ref<'all' | 'active' | 'done' | 'failed'>('all')
 const showSettings = ref(false)
 const removing = ref<TaskView | null>(null)
 const removeFileToo = ref(false)
 const now = ref(Date.now())
 const toast = ref('')
 const shareQueue = ref<Link[]>([]) // 等待逐个解析的分享链接
+const shareDialogKey = ref(0) // 仅切换当前分享时更新，追加链接不重建正在使用的弹窗
 const accounts = ref<AccountView[]>([])
 const showAccounts = ref(false)
 const accountsFocus = ref('') // 打开账号窗口时直接开始登录的网盘
 const accountVersion = ref(0) // 每次登录/退出加 1，解析窗口据此重新检查能否下载
+const closeAsk = ref<{ unfinished: number } | null>(null) // 点了关闭按钮，询问最小化还是退出
+const closeRemember = ref(false)
+const index = new Map<string, number>() // 任务 ID -> 在 tasks 里的位置
 
 async function loadAccounts() {
   try {
@@ -75,20 +81,40 @@ async function call(fn: () => Promise<unknown>) {
   }
 }
 
-function upsert(v: TaskView) {
-  const i = tasks.value.findIndex((t) => t.id === v.id)
-  if (i >= 0) tasks.value[i] = v
-  else tasks.value.push(v)
+function rebuildIndex() {
+  index.clear()
+  tasks.value.forEach((t, i) => index.set(t.id, i))
+}
+
+// 应用一批任务变化（后台会把短时间内的变化合并成一批发过来）
+function applyChanges(c: TasksChanged) {
+  const list = tasks.value
+  for (const v of c.updated ?? []) {
+    const i = index.get(v.id)
+    if (i !== undefined) list[i] = v
+    else {
+      index.set(v.id, list.length)
+      list.push(v)
+    }
+  }
+  const removed = c.removed ?? []
+  if (removed.length > 0) {
+    const gone = new Set(removed)
+    tasks.value = list.filter((t) => !gone.has(t.id))
+    rebuildIndex()
+  }
 }
 
 const counts = computed(() => {
   let active = 0
   let done = 0
+  let failed = 0
   for (const t of tasks.value) {
     if (t.status === 'completed') done++
     else active++
+    if (t.status === 'failed') failed++
   }
-  return { all: tasks.value.length, active, done }
+  return { all: tasks.value.length, active, done, failed }
 })
 
 const shown = computed(() => {
@@ -96,6 +122,7 @@ const shown = computed(() => {
   const list = [...tasks.value].reverse()
   if (filter.value === 'active') return list.filter((t) => t.status !== 'completed')
   if (filter.value === 'done') return list.filter((t) => t.status === 'completed')
+  if (filter.value === 'failed') return list.filter((t) => t.status === 'failed')
   return list
 })
 
@@ -130,6 +157,11 @@ function onShareAdded(count: number, errors: string[]) {
   if (errors.length > 0) addErrors.value = errors
 }
 
+function closeShareDialog() {
+  shareQueue.value.shift()
+  shareDialogKey.value++ // 连续两条相同链接也应各自重新解析
+}
+
 async function pasteFromClipboard() {
   try {
     const text = await Clipboard.Text()
@@ -153,6 +185,38 @@ const openFile = (id: string) => call(() => DownloadService.OpenFile(id))
 const resumeAll = () => call(() => DownloadService.ResumeAll())
 const pauseAll = () => call(() => DownloadService.PauseAll())
 const clearCompleted = () => call(() => DownloadService.ClearCompleted())
+const retryFailed = () =>
+  call(async () => {
+    const n = await DownloadService.RetryFailed()
+    if (n > 0) showToast(`已重试 ${n} 个失败的任务`)
+  })
+
+// 取走剪贴板里识别到的新分享链接，逐个弹出解析窗口
+async function takeClipboardLinks() {
+  try {
+    const links = (await DownloadService.TakeClipboardLinks()) ?? []
+    const fresh = links.filter((l) => !shareQueue.value.some((q) => q.provider === l.provider && q.id === l.id))
+    if (fresh.length === 0) return
+    shareQueue.value.push(...fresh)
+    showToast(`从剪贴板识别到 ${fresh.length} 个分享链接`)
+  } catch {
+    /* 忽略 */
+  }
+}
+
+// 关闭窗口时的选择
+async function chooseClose(action: 'tray' | 'quit') {
+  const remember = closeRemember.value
+  closeAsk.value = null
+  if (remember && settings.value) {
+    try {
+      settings.value = await DownloadService.SaveSettings({ ...settings.value, closeAction: action })
+    } catch (e) {
+      showToast(errText(e))
+    }
+  }
+  await call(() => (action === 'tray' ? DownloadService.HideToTray() : DownloadService.Quit()))
+}
 
 function askRemove(t: TaskView) {
   removing.value = t
@@ -177,16 +241,14 @@ let clock: ReturnType<typeof setInterval> | undefined
 
 onMounted(async () => {
   offs.push(
-    Events.On(Ev.TaskUpdated, (e) => upsert(e.data)),
-    Events.On(Ev.TaskRemoved, (e) => {
-      tasks.value = tasks.value.filter((t) => t.id !== e.data)
-    }),
+    Events.On(Ev.TasksChanged, (e) => applyChanges(e.data)),
     Events.On(Ev.Progress, (e) => {
       const p = e.data
       totalSpeed.value = p.totalSpeed
       running.value = p.running
       for (const it of p.items ?? []) {
-        const t = tasks.value.find((x) => x.id === it.id)
+        const i = index.get(it.id)
+        const t = i === undefined ? undefined : tasks.value[i]
         if (t && t.status === 'running') {
           t.downloaded = it.downloaded
           t.size = it.size
@@ -197,6 +259,11 @@ onMounted(async () => {
         }
       }
     }),
+    Events.On(Ev.ClipboardLinks, () => takeClipboardLinks()),
+    Events.On(Ev.WindowCloseRequested, (e) => {
+      closeRemember.value = false
+      closeAsk.value = { unfinished: e.data }
+    }),
   )
   clock = setInterval(() => (now.value = Date.now()), 1000)
   loadAccounts()
@@ -204,7 +271,9 @@ onMounted(async () => {
     settings.value = await DownloadService.GetSettings()
     saveDir.value = settings.value.downloadDir
     tasks.value = (await DownloadService.ListTasks()) ?? []
+    rebuildIndex()
   })
+  takeClipboardLinks() // 打开软件前就复制好的链接
 })
 
 onUnmounted(() => {
@@ -215,6 +284,7 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
+    <CaptchaDialog />
     <header>
       <div class="title">PanDL <span class="muted">网盘下载器</span></div>
       <div class="stats">
@@ -228,7 +298,7 @@ onUnmounted(() => {
       <textarea
         v-model="linkText"
         rows="3"
-        placeholder="粘贴网盘分享链接或下载链接，可以直接粘贴整段分享文案（会自动识别链接和提取码），按 Ctrl+Enter 解析。&#10;支持识别：百度网盘、夸克网盘、123云盘、Mega、普通直链。目前可下载 Mega 和普通直链，其他网盘的下载在后续版本加入。"
+        placeholder="粘贴网盘分享链接或下载链接，可以直接粘贴整段分享文案（会自动识别链接和提取码），按 Ctrl+Enter 解析。&#10;支持：百度网盘、夸克网盘、123云盘（在「账号」里扫码登录后下载）、Mega 和普通直链（不用登录）。复制了分享链接时会自动弹出解析窗口。"
         @keydown.ctrl.enter="addLinks"
       ></textarea>
       <div class="add-bar">
@@ -250,8 +320,12 @@ onUnmounted(() => {
           <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 {{ counts.all }}</button>
           <button :class="{ on: filter === 'active' }" @click="filter = 'active'">进行中 {{ counts.active }}</button>
           <button :class="{ on: filter === 'done' }" @click="filter = 'done'">已完成 {{ counts.done }}</button>
+          <button v-if="counts.failed > 0" :class="{ on: filter === 'failed' }" @click="filter = 'failed'">
+            失败 {{ counts.failed }}
+          </button>
         </div>
         <span class="spacer"></span>
+        <button v-if="counts.failed > 0" @click="retryFailed">重试失败</button>
         <button @click="resumeAll">全部开始</button>
         <button @click="pauseAll">全部暂停</button>
         <button @click="clearCompleted">清除已完成</button>
@@ -263,7 +337,7 @@ onUnmounted(() => {
           v-for="t in shown"
           :key="t.id"
           :task="t"
-          :now="now"
+          :now="t.retryAt ? now : 0"
           @pause="pauseTask"
           @resume="resumeTask"
           @remove="askRemove"
@@ -278,7 +352,7 @@ onUnmounted(() => {
 
     <ShareDialog
       v-if="shareQueue.length > 0"
-      :key="shareQueue[0].provider + shareQueue[0].id + shareQueue.length"
+      :key="shareDialogKey"
       :link="shareQueue[0]"
       :default-save-dir="saveDir"
       :remaining="shareQueue.length - 1"
@@ -286,7 +360,7 @@ onUnmounted(() => {
       :account-version="accountVersion"
       @added="onShareAdded"
       @login="openAccounts"
-      @close="shareQueue.shift()"
+      @close="closeShareDialog"
     />
 
     <AccountsDialog
@@ -305,6 +379,20 @@ onUnmounted(() => {
         <div class="buttons">
           <button @click="removing = null">取消</button>
           <button class="primary" @click="confirmRemove">删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="closeAsk" class="mask" @click.self="closeAsk = null">
+      <div class="dialog">
+        <h3>关闭 PanDL</h3>
+        <p v-if="closeAsk.unfinished > 0">还有 {{ closeAsk.unfinished }} 个任务没下载完。</p>
+        <p class="muted">最小化到托盘（屏幕右下角）后会继续下载；退出后，没下完的任务下次打开时自动继续。</p>
+        <label class="check"><input type="checkbox" v-model="closeRemember" /> 记住我的选择，不再询问（可在设置里修改）</label>
+        <div class="buttons">
+          <button @click="closeAsk = null">取消</button>
+          <button @click="chooseClose('quit')">退出程序</button>
+          <button class="primary" @click="chooseClose('tray')">最小化到托盘</button>
         </div>
       </div>
     </div>

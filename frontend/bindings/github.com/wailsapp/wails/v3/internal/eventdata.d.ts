@@ -7,14 +7,22 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as main$0 from "../../../../../pandl/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as core$0 from "../../../../../pandl/internal/core/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as queue$0 from "../../../../../pandl/internal/queue/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "add:progress": core$0.AddProgress;
+            "clipboard:links": number;
             "progress": queue$0.Progress;
-            "task:removed": string;
-            "task:updated": queue$0.TaskView;
+            "tasks:changed": main$0.TasksChanged;
+            "window:close-requested": number;
         }
     }
 }

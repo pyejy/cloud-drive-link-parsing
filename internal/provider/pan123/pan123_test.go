@@ -107,6 +107,10 @@ func newFake123(t *testing.T) *fake123 {
 		}
 		var b map[string]any
 		json.NewDecoder(r.Body).Decode(&b)
+		if b["shareKey"] == "NOFLOW" {
+			writeJSON(w, map[string]any{"code": 5113, "message": "分享者提取流量不足"})
+			return
+		}
 		if b["shareKey"] != "KEY" || b["fileId"] != float64(99) {
 			writeJSON(w, map[string]any{"code": 400, "message": "参数错误"})
 			return

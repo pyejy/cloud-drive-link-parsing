@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"pandl/internal/account"
 	"pandl/internal/share"
@@ -45,6 +46,7 @@ type session struct {
 	passcode string
 	stoken   string
 	title    string
+	mu       sync.Mutex          // 保护 title、dirs、files（可以同时读取多个文件夹）
 	dirs     map[string]string   // 文件夹 fid -> 相对路径
 	files    map[string]fileInfo // fid -> 转存需要的信息
 }
@@ -121,7 +123,11 @@ func (p *Provider) Open(ctx context.Context, link share.Link, pwd string) (share
 		dirs: map[string]string{"0": ""}, files: map[string]fileInfo{}}, nil
 }
 
-func (s *session) Title() string { return s.title }
+func (s *session) Title() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.title
+}
 
 // DownloadNote：登录后为空（可以下载），未登录时提示去登录。
 func (s *session) DownloadNote() string {
@@ -135,7 +141,9 @@ func (s *session) List(ctx context.Context, dirID string) ([]share.Entry, error)
 	if dirID == "" {
 		dirID = "0"
 	}
+	s.mu.Lock()
 	parentRel, ok := s.dirs[dirID]
+	s.mu.Unlock()
 	if !ok {
 		return nil, errors.New("目录不存在")
 	}
@@ -151,25 +159,31 @@ func (s *session) List(ctx context.Context, dirID string) ([]share.Entry, error)
 				rel = parentRel + "/" + it.Name
 			}
 			e := share.Entry{ID: it.FID, Name: it.Name, IsDir: it.Dir, Size: it.Size, Path: rel, ModTime: it.UpdatedAt / 1000}
+			s.mu.Lock()
 			if it.Dir {
 				e.Size = -1
 				s.dirs[it.FID] = rel
 			}
 			s.files[it.FID] = fileInfo{FID: it.FID, ShareToken: it.ShareToken, PdirFID: dirID}
+			s.mu.Unlock()
 			out = append(out, e)
 		}
 		if len(list) < 100 || (total > 0 && len(out) >= total) {
 			break
 		}
 	}
+	s.mu.Lock()
 	if dirID == "0" && s.title == "" && len(out) > 0 {
 		s.title = out[0].Name
 	}
+	s.mu.Unlock()
 	return out, nil
 }
 
 func (s *session) TaskSource(e share.Entry) (json.RawMessage, error) {
+	s.mu.Lock()
 	f, ok := s.files[e.ID]
+	s.mu.Unlock()
 	if !ok || e.IsDir {
 		return nil, errors.New("找不到这个文件的信息，请重新解析")
 	}

@@ -33,23 +33,45 @@ const maxFilesPerAdd = 20000
 // 解析结果多久没用就丢弃。
 const sessionTTL = 30 * time.Minute
 
+// 添加文件夹时同时读取的子文件夹数（太多容易被网盘限流）。
+const walkConcurrency = 3
+
+// AddProgress 是添加分享文件时读取文件夹的进度（大文件夹要读一会儿）。
+type AddProgress struct {
+	SessionID string `json:"sessionId"`
+	Folders   int    `json:"folders"` // 已读取的文件夹数
+	Files     int    `json:"files"`   // 已找到的文件数
+}
+
+// AddProgressSink 由外壳实现（可选）：接收 AddProgress，转发给界面。
+type AddProgressSink interface {
+	AddProgress(p AddProgress)
+}
+
 // Options 是创建 Core 的参数。
 type Options struct {
-	DataDir   string
-	Defaults  config.Settings
-	Events    queue.EventSink
-	Protector account.Protector // 账号加密方式，nil 表示用本平台默认（Windows 为 DPAPI）
+	Interactive bool // 桌面外壳可显示验证码；CLI 默认不等待人工输入。
+	DataDir     string
+	Defaults    config.Settings
+	Events      queue.EventSink
+	Protector   account.Protector // 账号加密方式，nil 表示用本平台默认（Windows 为 DPAPI）
 }
 
 // Core 是软件核心。所有方法都可以并发调用。
 type Core struct {
-	Queue     *queue.Manager
-	accounts  *account.Store
-	loginers  map[string]account.Loginer
-	providers map[string]share.Provider
+	interactive bool
+	captchas    *captchaBroker
+	Queue       *queue.Manager
+	accounts    *account.Store
+	loginers    map[string]account.Loginer
+	providers   map[string]share.Provider
+
+	dataDir string
+	events  queue.EventSink
 
 	mu       sync.Mutex
 	sessions map[string]*openShare
+	seen     *seenLinks // 剪贴板里已经提醒过的链接
 
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -63,7 +85,12 @@ type openShare struct {
 
 // New 创建核心。调用 Start 后开始下载。
 func New(opts Options) (*Core, error) {
-	q, err := queue.New(queue.Options{DataDir: opts.DataDir, Defaults: opts.Defaults, Events: opts.Events})
+	captchas := newCaptchaBroker()
+	var handler engine.CaptchaHandler
+	if opts.Interactive {
+		handler = captchas.ask
+	}
+	q, err := queue.New(queue.Options{DataDir: opts.DataDir, Defaults: opts.Defaults, Events: opts.Events, CaptchaHandler: handler})
 	if err != nil {
 		return nil, err
 	}
@@ -80,13 +107,18 @@ func New(opts Options) (*Core, error) {
 		log.Printf("读取账号失败：%v", err) // 文件损坏或无法解密：当作没有登录
 	}
 	c := &Core{
-		Queue:     q,
-		accounts:  accounts,
-		loginers:  map[string]account.Loginer{},
-		providers: map[string]share.Provider{},
-		sessions:  map[string]*openShare{},
-		stop:      make(chan struct{}),
+		interactive: opts.Interactive,
+		captchas:    captchas,
+		Queue:       q,
+		accounts:    accounts,
+		loginers:    map[string]account.Loginer{},
+		providers:   map[string]share.Provider{},
+		sessions:    map[string]*openShare{},
+		stop:        make(chan struct{}),
+		dataDir:     opts.DataDir,
+		events:      opts.Events,
 	}
+	c.seen = loadSeenLinks(filepath.Join(opts.DataDir, "clipboard-seen.json"))
 	for _, p := range []share.Provider{mega.New(api), baidu.New(api, accounts), quark.New(api, accounts), pan123.New(api, accounts)} {
 		c.providers[p.ID()] = p
 	}
@@ -110,6 +142,7 @@ func (c *Core) Start() {
 // Close 停止下载并保存状态。
 func (c *Core) Close() {
 	c.stopOnce.Do(func() { close(c.stop) })
+	c.captchas.close()
 	c.Queue.Close()
 }
 
@@ -156,6 +189,7 @@ type OpenResult struct {
 
 // OpenShare 打开分享并列出根目录。pwd 为用户输入的提取码（为空时用链接里自带的）。
 func (c *Core) OpenShare(ctx context.Context, link share.Link, pwd string) (OpenResult, error) {
+	ctx = c.captchaContext(ctx)
 	p := c.providers[link.Provider]
 	if p == nil {
 		return OpenResult{}, fmt.Errorf("暂不支持：%s", share.ProviderName(link.Provider))
@@ -183,6 +217,7 @@ func (c *Core) OpenShare(ctx context.Context, link share.Link, pwd string) (Open
 	c.mu.Lock()
 	c.sessions[sid] = &openShare{link: link, sess: sess, lastUsed: time.Now()}
 	c.mu.Unlock()
+	c.seen.mark(link) // 之后再从剪贴板复制到这个链接时不再弹出
 	res.SessionID = sid
 	res.Title = sess.Title()
 	res.Entries = entries
@@ -203,6 +238,7 @@ func (c *Core) session(sid string) (*openShare, error) {
 
 // ListShareDir 列出分享里的子目录。
 func (c *Core) ListShareDir(ctx context.Context, sid, dirID string) ([]share.Entry, error) {
+	ctx = c.captchaContext(ctx)
 	s, err := c.session(sid)
 	if err != nil {
 		return nil, err
@@ -217,6 +253,7 @@ func (c *Core) ListShareDir(ctx context.Context, sid, dirID string) ([]share.Ent
 // AddShareTasks 把选中的文件和文件夹（会展开成里面的所有文件）加入下载队列，
 // 并在 saveDir 下按分享里的目录结构保存。
 func (c *Core) AddShareTasks(ctx context.Context, sid string, entries []share.Entry, saveDir string) (AddResult, error) {
+	ctx = c.captchaContext(ctx)
 	res := AddResult{Added: []queue.TaskView{}, Errors: []string{}}
 	s, err := c.session(sid)
 	if err != nil {
@@ -229,43 +266,20 @@ func (c *Core) AddShareTasks(ctx context.Context, sid string, entries []share.En
 		saveDir = c.Queue.Settings().DownloadDir
 	}
 
-	var files []share.Entry
-	var walk func(e share.Entry, depth int) error
-	walk = func(e share.Entry, depth int) error {
-		if !e.IsDir {
-			files = append(files, e)
-			if len(files) > maxFilesPerAdd {
-				return fmt.Errorf("选中的文件太多（超过 %d 个），请分批添加", maxFilesPerAdd)
-			}
-			return nil
-		}
-		if depth > 64 {
-			return errors.New("文件夹层级太深")
-		}
-		children, err := s.sess.List(ctx, e.ID)
-		if err != nil {
-			return fmt.Errorf("读取文件夹「%s」失败：%w", e.Name, err)
-		}
-		for _, ch := range children {
-			if err := walk(ch, depth+1); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	for _, e := range entries {
-		if err := walk(e, 0); err != nil {
-			return res, err
-		}
+	files, err := c.collectFiles(ctx, sid, s.sess, entries)
+	if err != nil {
+		return res, err
 	}
 
+	reqs := make([]queue.AddRequest, 0, len(files))
+	names := make([]string, 0, len(files))
 	for _, f := range files {
 		src, err := s.sess.TaskSource(f)
 		if err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s：%v", f.Name, err))
 			continue
 		}
-		v, err := c.Queue.Add(queue.AddRequest{
+		reqs = append(reqs, queue.AddRequest{
 			Provider:  s.link.Provider,
 			Source:    src,
 			Name:      f.Name,
@@ -273,11 +287,14 @@ func (c *Core) AddShareTasks(ctx context.Context, sid string, entries []share.En
 			SaveDir:   localDir(saveDir, f.Path),
 			Size:      f.Size,
 		})
+		names = append(names, f.Name)
+	}
+	added, errs := c.Queue.AddBatch(reqs)
+	res.Added = append(res.Added, added...)
+	for i, err := range errs {
 		if err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s：%v", f.Name, err))
-			continue
+			res.Errors = append(res.Errors, fmt.Sprintf("%s：%v", names[i], err))
 		}
-		res.Added = append(res.Added, v)
 	}
 	return res, nil
 }

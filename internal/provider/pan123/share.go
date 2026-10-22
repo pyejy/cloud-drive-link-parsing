@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pandl/internal/account"
@@ -49,6 +50,7 @@ type session struct {
 	pwd   string
 	title string
 	root  []share.Entry
+	mu    sync.Mutex        // 保护 dirs 和 files（可以同时读取多个文件夹）
 	dirs  map[string]string // 文件夹 ID -> 相对路径
 	files map[string]FileInfo
 }
@@ -83,7 +85,9 @@ func (p *Provider) Open(ctx context.Context, link share.Link, pwd string) (share
 }
 
 func (s *session) list(ctx context.Context, parent string) ([]share.Entry, error) {
+	s.mu.Lock()
 	parentRel, ok := s.dirs[parent]
+	s.mu.Unlock()
 	if !ok {
 		return nil, errors.New("目录不存在")
 	}
@@ -128,12 +132,14 @@ func (s *session) list(ctx context.Context, parent string) ([]share.Entry, error
 			if t, err := time.Parse(time.RFC3339, it.UpdateAt); err == nil {
 				e.ModTime = t.Unix()
 			}
+			s.mu.Lock()
 			if e.IsDir {
 				e.Size = -1
 				s.dirs[id] = rel
 			} else {
 				s.files[id] = FileInfo{FileID: it.FileID, Etag: it.Etag, S3KeyFlag: it.S3KeyFlag, Size: it.Size}
 			}
+			s.mu.Unlock()
 			out = append(out, e)
 		}
 		if r.Next == "-1" || r.Next == "" || len(r.InfoList) == 0 {
@@ -161,12 +167,14 @@ func (s *session) List(ctx context.Context, dirID string) ([]share.Entry, error)
 }
 
 func (s *session) TaskSource(e share.Entry) (json.RawMessage, error) {
+	s.mu.Lock()
 	f, ok := s.files[e.ID]
+	s.mu.Unlock()
 	if !ok || e.IsDir {
 		return nil, errors.New("找不到这个文件的信息，请重新解析")
 	}
 	return json.Marshal(taskSource{
 		ShareKey: s.key, SharePwd: s.pwd, FileID: f.FileID, Etag: f.Etag,
-		S3KeyFlag: f.S3KeyFlag, Size: f.Size, Name: e.Name,
+		S3KeyFlag: f.S3KeyFlag, Size: f.Size, Name: e.Name, InSubdir: strings.Contains(e.Path, "/"),
 	})
 }

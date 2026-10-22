@@ -44,6 +44,10 @@ export function AddShareTasks(sessionID: string, entries: share$0.Entry[] | null
     return $Call.ByID(2040647695, sessionID, entries, saveDir);
 }
 
+export function CancelCaptcha(id: string): $CancellablePromise<void> {
+    return $Call.ByID(1870001087, id);
+}
+
 /**
  * ChooseDirectory 弹出选择文件夹对话框，取消时返回空字符串。
  */
@@ -77,6 +81,13 @@ export function DetectLinks(text: string): $CancellablePromise<share$0.DetectRes
  */
 export function GetSettings(): $CancellablePromise<config$0.Settings> {
     return $Call.ByID(360600074);
+}
+
+/**
+ * HideToTray 把窗口藏到托盘（下载继续）。
+ */
+export function HideToTray(): $CancellablePromise<void> {
+    return $Call.ByID(667508060);
 }
 
 /**
@@ -143,10 +154,24 @@ export function PauseAll(): $CancellablePromise<void> {
 }
 
 /**
+ * PendingCaptchas 返回待人工输入的验证码，不暴露平台凭证。
+ */
+export function PendingCaptchas(): $CancellablePromise<core$0.CaptchaView[] | null> {
+    return $Call.ByID(3138442487);
+}
+
+/**
  * PollQRLogin 查询扫码结果。
  */
 export function PollQRLogin(provider: string, id: string): $CancellablePromise<core$0.QRPoll> {
     return $Call.ByID(3147297048, provider, id);
+}
+
+/**
+ * Quit 退出程序。没下完的任务下次打开时自动继续。
+ */
+export function Quit(): $CancellablePromise<void> {
+    return $Call.ByID(2521863926);
 }
 
 /**
@@ -178,6 +203,13 @@ export function ResumeAll(): $CancellablePromise<void> {
 }
 
 /**
+ * RetryFailed 重试所有失败的任务，返回重试的数量。
+ */
+export function RetryFailed(): $CancellablePromise<number> {
+    return $Call.ByID(3579897176);
+}
+
+/**
  * SaveSettings 保存设置。
  */
 export function SaveSettings(st: config$0.Settings): $CancellablePromise<config$0.Settings> {
@@ -196,4 +228,15 @@ export function ShareDownloadNote(sessionID: string): $CancellablePromise<string
  */
 export function StartQRLogin(provider: string): $CancellablePromise<core$0.QRView> {
     return $Call.ByID(3895986405, provider);
+}
+
+export function SubmitCaptcha(id: string, code: string): $CancellablePromise<void> {
+    return $Call.ByID(2467726389, id, code);
+}
+
+/**
+ * TakeClipboardLinks 取走剪贴板里识别到的新分享链接（取走后清空）。
+ */
+export function TakeClipboardLinks(): $CancellablePromise<share$0.Link[] | null> {
+    return $Call.ByID(156584537);
 }

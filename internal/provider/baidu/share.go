@@ -14,7 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"time"
+	"sync"
 
 	"pandl/internal/account"
 	"pandl/internal/share"
@@ -51,6 +51,7 @@ type session struct {
 	uk       string
 	title    string
 	root     []share.Entry
+	mu       sync.Mutex         // 保护 dirs（可以同时读取多个文件夹）
 	dirs     map[string]dirInfo // 文件夹 fs_id -> 路径
 }
 
@@ -120,7 +121,7 @@ func errnoError(errno int, hadPwd bool) error {
 	switch errno {
 	case 0:
 		return nil
-	case -9, -12:
+	case -9:
 		return &share.PasswordError{Label: "提取码", Wrong: hadPwd}
 	case -62, -63:
 		return errors.New("百度要求输入验证码（提取码试错次数太多），请过一会儿再试")
@@ -132,23 +133,8 @@ func errnoError(errno int, hadPwd bool) error {
 }
 
 func (s *session) verify(ctx context.Context, pwd string) error {
-	u := fmt.Sprintf("%s/share/verify?surl=%s&t=%d&channel=chunlei&web=1&app_id=250528&clienttype=0",
-		baseURL, url.QueryEscape(s.surl), time.Now().UnixMilli())
-	var r struct {
-		Errno  int    `json:"errno"`
-		Randsk string `json:"randsk"`
-	}
-	form := url.Values{"pwd": {pwd}, "vcode": {""}, "vcode_str": {""}}
-	if err := s.do(ctx, http.MethodPost, u, form, baseURL+"/share/init?surl="+s.surl, &r); err != nil {
-		return err
-	}
-	if err := errnoError(r.Errno, true); err != nil {
-		return err
-	}
-	// randsk 作为 BDCLND cookie，后续请求靠它证明已经输过提取码
-	bu, _ := url.Parse(baseURL)
-	s.c.Jar.SetCookies(bu, []*http.Cookie{{Name: "BDCLND", Value: r.Randsk, Path: "/"}})
-	return nil
+	_, err := verifyPassword(ctx, s.c, s.do, s.surl, pwd)
+	return err
 }
 
 // flexInt 兼容百度有时返回字符串、有时返回数字的字段。
@@ -224,7 +210,9 @@ func (s *session) toEntry(it listItem, parentRel string) share.Entry {
 	e := share.Entry{ID: id, Name: it.Name, IsDir: it.IsDir == 1, Size: int64(it.Size), Path: rel, ModTime: int64(it.ModTime)}
 	if e.IsDir {
 		e.Size = -1
+		s.mu.Lock()
 		s.dirs[id] = dirInfo{serverPath: it.Path, rel: rel}
+		s.mu.Unlock()
 	}
 	return e
 }
@@ -243,7 +231,9 @@ func (s *session) List(ctx context.Context, dirID string) ([]share.Entry, error)
 	if dirID == "" {
 		return s.root, nil
 	}
+	s.mu.Lock()
 	d, ok := s.dirs[dirID]
+	s.mu.Unlock()
 	if !ok {
 		return nil, errors.New("目录不存在")
 	}
