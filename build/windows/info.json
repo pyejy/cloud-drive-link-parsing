@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "0.1.0"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "PanDL",
+			"FileDescription": "网盘分享链接解析下载器",
+			"LegalCopyright": "© 2026 PanDL",
+			"ProductName": "PanDL",
+			"Comments": "This is a comment"
+		}
+	}
+}

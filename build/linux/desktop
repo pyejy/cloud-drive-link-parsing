@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=PanDL
+Comment=网盘分享链接解析下载器
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/pandl.exe %u
+Terminal=false
+Type=Application
+Icon=pandl.exe
+Categories=Utility;
+StartupWMClass=pandl.exe
+
+ 

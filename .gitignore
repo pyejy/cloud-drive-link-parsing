@@ -1,0 +1,19 @@
+.task
+bin
+frontend/dist
+frontend/node_modules
+build/linux/appimage/build
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+# Mobile generated (per-machine; overlays hold absolute paths)
+build/ios/xcode/overlay.json
+build/ios/xcode/gen/
+build/android/overlay.json
+build/android/gen/
+# 本地测试数据（含分享链接）
+test-w.txt
+*.pandl
+
+# 本机预览配置（含本机临时路径）
+.claude/launch.json
+# 默认下载目录
+Download/
