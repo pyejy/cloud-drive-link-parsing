@@ -224,10 +224,24 @@ export function RetryFailed(): $CancellablePromise<number> {
 }
 
 /**
+ * SafeArea 返回手机屏幕的安全区域（状态栏、底部手势条占用的物理像素，JSON：top/bottom/left/right）；电脑上为空。
+ */
+export function SafeArea(): $CancellablePromise<string> {
+    return $Call.ByID(1731867473);
+}
+
+/**
  * SaveSettings 保存设置。
  */
 export function SaveSettings(st: config$0.Settings): $CancellablePromise<config$0.Settings> {
     return $Call.ByID(613413749, st);
+}
+
+/**
+ * SetStatusBarDark 设置手机状态栏图标颜色：dark 为 true 时用深色图标（浅色界面），否则用浅色图标。电脑上无效。
+ */
+export function SetStatusBarDark(dark: boolean): $CancellablePromise<void> {
+    return $Call.ByID(416542166, dark);
 }
 
 /**

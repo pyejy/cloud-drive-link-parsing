@@ -5,8 +5,9 @@ import { DownloadService } from '../../bindings/pandl'
 import * as Ev from '../../bindings/events'
 import type { Entry, Link } from '../../bindings/pandl/internal/share'
 import type { OpenResult } from '../../bindings/pandl/internal/core'
-import { errText, formatBytes } from '../format'
+import { errText, formatBytes, providerColor } from '../format'
 import { isMobile } from '../platform'
+import Icon from './Icon.vue'
 
 const props = defineProps<{
   link: Link
@@ -180,9 +181,10 @@ const summary = computed(() => {
   const files = picked.value.filter((e) => !e.isDir)
   const dirs = picked.value.length - files.length
   const size = files.reduce((s, e) => s + Math.max(0, e.size), 0)
-  let text = `已选 ${files.length} 个文件（${formatBytes(size)}）`
-  if (dirs > 0) text += `、${dirs} 个文件夹`
-  return text
+  const parts: string[] = []
+  if (files.length > 0) parts.push(`${files.length} 个文件（${formatBytes(size)}）`)
+  if (dirs > 0) parts.push(`${dirs} 个文件夹`)
+  return parts.length > 0 ? `已选 ${parts.join('、')}` : '还没有选择文件'
 })
 
 async function chooseDir() {
@@ -237,67 +239,73 @@ onUnmounted(() => {
 
 <template>
   <div class="mask">
-    <div class="dialog">
-      <div class="head">
-        <span class="badge">{{ link.providerName }}</span>
-        <span class="title" :title="result?.title || link.url">{{ result?.title || link.url }}</span>
-        <span v-if="remaining > 0" class="muted">（还有 {{ remaining }} 个链接待解析）</span>
+    <div class="dialog share">
+      <div class="dialog-head">
+        <span class="prov-chip" :style="{ '--c': providerColor(link.provider) }">{{ link.providerName }}</span>
+        <h3 :title="result?.title || link.url">{{ result?.title || '解析分享' }}</h3>
+        <span v-if="remaining > 0" class="chip">还有 {{ remaining }} 个</span>
+        <button class="ghost icon" title="关闭" @click="close"><Icon name="close" /></button>
       </div>
 
-      <div v-if="phase === 'loading'" class="center muted">正在解析…</div>
+      <div v-if="phase === 'loading'" class="state"><span class="spinner"></span><span class="muted">正在解析…</span></div>
 
       <div v-else-if="phase === 'password'" class="pwd">
-        <p class="muted break">{{ link.url }}</p>
-        <p>这个分享需要{{ pwdLabel }}，请输入后继续：</p>
+        <p class="faint small break">{{ link.url }}</p>
+        <p>这个分享需要{{ pwdLabel }}，请输入后继续</p>
         <div class="inline">
           <input ref="pwdInput" v-model="pwd" :placeholder="pwdLabel" @keydown.enter="submitPwd" />
           <button class="primary" :disabled="!pwd.trim()" @click="submitPwd">确定</button>
         </div>
-        <p v-if="pwdWrong" class="error">{{ pwdLabel }}不对，请重新输入。</p>
+        <p v-if="pwdWrong" class="error small">{{ pwdLabel }}不对，请重新输入。</p>
       </div>
 
-      <div v-else-if="phase === 'error'" class="center">
+      <div v-else-if="phase === 'error'" class="state col">
+        <span class="err-icon"><Icon name="alert" :size="26" /></span>
         <p class="error break">{{ errorText }}</p>
-        <button @click="open(pwd)">重试</button>
+        <button @click="open(pwd)"><Icon name="retry" :size="16" />重试</button>
       </div>
 
       <template v-else>
-        <p v-if="result?.downloadNote" class="note">
-          {{ result.downloadNote }}。目前可以先查看文件列表。
-          <button v-if="canLogin" class="primary small-btn" @click="emit('login', link.provider)">去登录</button>
-        </p>
+        <div v-if="result?.downloadNote" class="notice">
+          <Icon name="alert" :size="16" />
+          <span class="note-text">{{ result.downloadNote }}。可以先查看文件列表。</span>
+          <button v-if="canLogin" class="primary small" @click="emit('login', link.provider)">去登录</button>
+        </div>
         <div class="tree">
           <div class="row header">
             <label class="check"><input type="checkbox" :checked="allChecked" @change="toggleAll" /> 全选</label>
             <span class="size">大小</span>
           </div>
-          <div v-for="n in rows" :key="n.e.id" class="row">
-            <span class="indent" :style="{ width: n.depth * 20 + 'px' }"></span>
+          <div v-for="n in rows" :key="n.e.id" class="row" :class="{ dir: n.e.isDir }">
+            <span class="indent" :style="{ width: n.depth * 18 + 'px' }"></span>
             <input type="checkbox" :checked="isChecked(n)" :disabled="ancestorSelected(n)" @change="toggleCheck(n)" />
-            <span v-if="n.e.isDir" class="arrow" @click="toggleOpen(n)">{{ n.loading ? '…' : n.open ? '▾' : '▸' }}</span>
-            <span v-else class="arrow"></span>
-            <span class="name" :class="{ dir: n.e.isDir }" :title="n.e.path" @click="n.e.isDir ? toggleOpen(n) : toggleCheck(n)">
-              {{ n.e.isDir ? '📁 ' : '' }}{{ n.e.name }}
-            </span>
+            <button v-if="n.e.isDir" class="ghost icon tiny" :title="n.open ? '收起' : '展开'" @click="toggleOpen(n)">
+              <span v-if="n.loading" class="spinner small"></span>
+              <Icon v-else :name="n.open ? 'chevronDown' : 'chevronRight'" :size="14" />
+            </button>
+            <span v-else class="tiny-space"></span>
+            <span class="ico"><Icon :name="n.e.isDir ? 'folder' : 'file'" :size="16" /></span>
+            <span class="name" :title="n.e.path" @click="n.e.isDir ? toggleOpen(n) : toggleCheck(n)">{{ n.e.name }}</span>
             <span v-if="n.error" class="error small">{{ n.error }}</span>
             <span class="size">{{ n.e.isDir ? '' : formatBytes(n.e.size) }}</span>
           </div>
-          <div v-if="rows.length === 0" class="center muted">分享里没有文件</div>
+          <div v-if="rows.length === 0" class="state muted">分享里没有文件</div>
         </div>
-        <div class="footer">
-          <span class="muted">保存到</span>
-          <input class="dir" v-model="saveDir" :title="saveDir" />
-          <button v-if="!isMobile" @click="chooseDir">更改…</button>
-        </div>
-        <p v-if="adding" class="muted">
-          正在读取文件夹…<template v-if="walk">已读取 {{ walk.folders }} 个文件夹，找到 {{ walk.files }} 个文件</template>
-          <button class="small-btn" @click="stopAdding">停止</button>
+        <label class="dir-field" :title="saveDir">
+          <Icon name="folder" :size="16" />
+          <input v-model="saveDir" spellcheck="false" aria-label="保存到" />
+          <button v-if="!isMobile" class="ghost small" @click="chooseDir">更改</button>
+        </label>
+        <p v-if="adding" class="progress small muted">
+          <span class="spinner small"></span>
+          <span>正在读取文件夹…<template v-if="walk">已读取 {{ walk.folders }} 个文件夹，找到 {{ walk.files }} 个文件</template></span>
+          <button class="link" @click="stopAdding">停止</button>
         </p>
-        <p v-if="errorText" class="error">{{ errorText }}</p>
+        <p v-if="errorText" class="error small">{{ errorText }}</p>
       </template>
 
-      <div class="buttons">
-        <span v-if="phase === 'list'" class="muted">{{ summary }}</span>
+      <div class="dialog-foot">
+        <span v-if="phase === 'list'" class="summary muted small">{{ summary }}</span>
         <span class="spacer"></span>
         <button @click="close">{{ remaining > 0 ? '跳过' : '取消' }}</button>
         <button
@@ -306,7 +314,7 @@ onUnmounted(() => {
           :disabled="adding || picked.length === 0 || !!result?.downloadNote"
           @click="download"
         >
-          {{ adding ? '正在添加…' : '下载选中' }}
+          <Icon name="download" :size="16" />{{ adding ? '正在添加…' : '下载选中' }}
         </button>
       </div>
     </div>
@@ -314,122 +322,110 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+.share {
+  width: 760px;
+  display: flex;
+  flex-direction: column;
+}
+.prov-chip {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.state {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  z-index: 10;
-}
-.dialog {
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 18px 20px;
-  width: 760px;
-  max-width: 100%;
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
   gap: 10px;
+  padding: 36px 0;
 }
-.head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.badge {
-  flex-shrink: 0;
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--primary);
-  color: #fff;
-}
-.title {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.muted {
-  color: var(--muted);
-}
-.center {
+.state.col {
+  flex-direction: column;
+  gap: 4px;
   text-align: center;
-  padding: 30px 0;
 }
-.break {
-  word-break: break-all;
+.err-icon {
+  color: var(--danger);
 }
 .pwd p {
   margin: 6px 0;
 }
-.inline,
-.footer {
+.inline {
   display: flex;
   gap: 8px;
-  align-items: center;
+  margin-top: 10px;
 }
 .inline input {
-  width: 220px;
-}
-.dir {
   flex: 1;
-  min-width: 0;
+  max-width: 280px;
 }
-.note {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(217, 119, 6, 0.12);
-  color: var(--warn);
-  font-size: 13px;
+.notice {
+  align-items: center;
+  margin: 0 0 12px;
 }
-.small-btn {
-  margin-left: 8px;
-  padding: 2px 10px;
-  font-size: 12px;
+.note-text {
+  flex: 1;
 }
 .tree {
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--field);
   overflow: auto;
   min-height: 120px;
-  max-height: 50vh;
+  max-height: 48vh;
 }
 .row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.row:last-child {
+  border-bottom: none;
+}
+.row:not(.header):hover {
+  background: var(--segment-bg);
 }
 .row.header {
   position: sticky;
   top: 0;
-  background: var(--panel);
+  z-index: 1;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
   color: var(--muted);
+  font-size: 12.5px;
 }
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.row.header .check {
   flex: 1;
 }
 .indent {
   flex-shrink: 0;
 }
-.arrow {
-  width: 14px;
+button.tiny {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.tiny-space {
+  width: 22px;
   flex-shrink: 0;
-  cursor: pointer;
-  color: var(--muted);
-  text-align: center;
+}
+.ico {
+  color: var(--faint);
+  display: flex;
+}
+.row.dir .ico {
+  color: #f0a83a;
 }
 .name {
   flex: 1;
@@ -439,29 +435,66 @@ onUnmounted(() => {
   white-space: nowrap;
   cursor: default;
 }
-.name.dir {
+.row.dir .name {
   cursor: pointer;
+  font-weight: 550;
 }
 .size {
-  width: 90px;
+  width: 86px;
   flex-shrink: 0;
   text-align: right;
   color: var(--muted);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.buttons {
+.dir-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  margin-top: 12px;
+  padding: 0 3px 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  cursor: text;
+}
+.dir-field:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.dir-field input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 13px;
+  box-shadow: none;
+}
+.dir-field input:focus {
+  background: transparent;
+  box-shadow: none;
+}
+.progress {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.spacer {
-  flex: 1;
+.summary {
+  font-variant-numeric: tabular-nums;
 }
-.error {
-  color: var(--danger);
-  margin: 0;
-}
-.small {
-  font-size: 12px;
+@media (max-width: 600px) {
+  .tree {
+    max-height: 46vh;
+  }
+  .summary {
+    flex-basis: 100%;
+  }
+  .dialog-foot .spacer {
+    display: none;
+  }
 }
 </style>

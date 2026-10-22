@@ -2,8 +2,9 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { DownloadService } from '../../bindings/pandl'
 import type { AccountView, QRView } from '../../bindings/pandl/internal/core'
-import { errText } from '../format'
+import { errText, providerColor, providerName } from '../format'
 import { isMobile } from '../platform'
+import Icon from './Icon.vue'
 
 const props = defineProps<{ focus?: string }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
@@ -178,134 +179,157 @@ onUnmounted(() => {
 
 <template>
   <div class="mask" @click.self="emit('close')">
-    <div class="dialog">
-      <h3>账号</h3>
-      <p v-if="isMobile" class="muted small">登录凭证只加密保存在这台手机上（密钥由系统的安全存储保管），不会上传到任何地方。</p>
-      <p v-else class="muted small">登录凭证只加密保存在这台电脑上（绑定当前 Windows 用户），不会上传到任何地方。</p>
+    <div class="dialog accounts">
+      <div class="dialog-head">
+        <h3>账号</h3>
+        <button class="ghost icon" title="关闭" @click="emit('close')"><Icon name="close" /></button>
+      </div>
+      <p class="faint small intro">
+        {{
+          isMobile
+            ? '登录凭证只加密保存在这台手机上（密钥由系统的安全存储保管），不会上传到任何地方。'
+            : '登录凭证只加密保存在这台电脑上（绑定当前 Windows 用户），不会上传到任何地方。'
+        }}
+      </p>
 
-      <div v-for="a in accounts" :key="a.provider" class="account">
+      <div v-for="a in accounts" :key="a.provider" class="acc" :style="{ '--c': providerColor(a.provider) }">
         <div class="line">
-          <span class="badge">{{ a.providerName }}</span>
-          <template v-if="a.loggedIn">
-            <span class="name">{{ a.nickname || '已登录' }}</span>
-            <span v-if="a.vip" class="vip">{{ a.vip }}</span>
-            <span v-else class="muted small">非会员</span>
-            <span v-if="a.expiresAt" class="muted small">登录有效期至 {{ expiry(a.expiresAt) }}</span>
-            <span class="spacer"></span>
-            <button :disabled="busy" @click="refresh(a.provider)">刷新</button>
-            <button class="danger" @click="logout(a)">退出登录</button>
-          </template>
-          <template v-else-if="a.canLogin">
-            <span class="muted">未登录</span>
-            <span class="spacer"></span>
-            <button class="primary" @click="startQR(a.provider)">扫码登录</button>
-            <button @click="showToken(a.provider)">粘贴凭证</button>
-          </template>
-          <template v-else>
-            <span class="muted small">{{ a.note }}</span>
-          </template>
+          <span class="pico">{{ providerName(a.provider).slice(0, 1) }}</span>
+          <div class="who">
+            <div class="pname">{{ a.providerName }}</div>
+            <div class="sub">
+              <template v-if="a.loggedIn">
+                <span class="nick"><i class="dot"></i>{{ a.nickname || '已登录' }}</span>
+                <span v-if="a.vip" class="chip warn">{{ a.vip }}</span>
+                <span v-else class="faint">非会员</span>
+                <span v-if="a.expiresAt" class="faint">有效期至 {{ expiry(a.expiresAt) }}</span>
+              </template>
+              <span v-else-if="a.canLogin" class="faint">未登录</span>
+              <span v-else class="faint">{{ a.note }}</span>
+            </div>
+          </div>
+          <div class="acts">
+            <template v-if="a.loggedIn">
+              <button class="ghost icon" title="刷新账号信息" :disabled="busy" @click="refresh(a.provider)"><Icon name="retry" /></button>
+              <button class="ghost icon del" title="退出登录" @click="logout(a)"><Icon name="logout" /></button>
+            </template>
+            <template v-else-if="a.canLogin">
+              <button class="ghost small" title="粘贴登录凭证" @click="showToken(a.provider)"><Icon name="key" :size="15" />凭证</button>
+              <button class="primary small" @click="startQR(a.provider)"><Icon name="scan" :size="15" />扫码登录</button>
+            </template>
+          </div>
         </div>
 
         <div v-if="active === a.provider && mode === 'qr'" class="login">
           <div class="qr">
             <img v-if="qr" :src="qr.image" alt="登录二维码" :class="{ dim: qrState === 'expired' || qrState === 'rejected' }" />
-            <div v-else class="qr-placeholder muted">正在生成二维码…</div>
+            <div v-else class="qr-placeholder"><span class="spinner"></span></div>
           </div>
           <div class="qr-info">
-            <p>{{ qr?.hint || '请扫码登录' }}</p>
-            <p v-if="isMobile" class="small">在本机上登录：先截屏保存这个二维码，再打开网盘 App 的「扫一扫」，选择相册里的截图识别。</p>
-            <p :class="{ ok: qrState === 'scanned' }">{{ stateText[qrState] || '' }}</p>
+            <p class="qr-hint">{{ qr?.hint || '请扫码登录' }}</p>
+            <p v-if="isMobile" class="faint small">在本机登录：先截屏保存二维码，再打开网盘 App 的「扫一扫」，从相册里选这张截图。</p>
+            <p class="qr-state" :class="{ ok: qrState === 'scanned' }">{{ stateText[qrState] || '' }}</p>
             <div class="row-btns">
-              <button v-if="qrState === 'expired' || qrState === 'rejected' || error" class="primary" @click="startQR(a.provider)">刷新二维码</button>
-              <button @click="cancelLogin">取消</button>
+              <button v-if="qrState === 'expired' || qrState === 'rejected' || error" class="primary small" @click="startQR(a.provider)">
+                <Icon name="retry" :size="15" />刷新二维码
+              </button>
+              <button class="small" @click="cancelLogin">取消</button>
             </div>
           </div>
         </div>
 
         <div v-if="active === a.provider && mode === 'token'" class="login token">
-          <p class="small">{{ tokenHelp[a.provider]?.text || '粘贴登录凭证' }}</p>
+          <p class="faint small">{{ tokenHelp[a.provider]?.text || '粘贴登录凭证' }}</p>
           <textarea v-model="tokenInput" rows="3" :placeholder="tokenHelp[a.provider]?.placeholder || ''"></textarea>
           <div class="row-btns">
-            <button class="primary" :disabled="busy || !tokenInput.trim()" @click="submitToken">登录</button>
-            <button @click="cancelLogin">取消</button>
+            <button class="primary small" :disabled="busy || !tokenInput.trim()" @click="submitToken">登录</button>
+            <button class="small" @click="cancelLogin">取消</button>
           </div>
         </div>
       </div>
 
-      <p v-if="message" class="ok">{{ message }}</p>
-      <p v-if="error" class="error">{{ error }}</p>
-      <div class="buttons">
-        <button @click="emit('close')">关闭</button>
-      </div>
+      <p v-if="message" class="ok small">{{ message }}</p>
+      <p v-if="error" class="error small">{{ error }}</p>
     </div>
   </div>
 </template>
 
 <style scoped>
-.mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 30;
+.accounts {
+  width: 620px;
 }
-.dialog {
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 20px 22px;
-  width: 640px;
-  max-width: 100%;
-  max-height: 100%;
-  overflow: auto;
+.intro {
+  margin: -6px 0 12px;
 }
-h3 {
-  margin: 0 0 6px;
-}
-.muted {
-  color: var(--muted);
-}
-.small {
-  font-size: 12px;
-}
-.account {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin: 10px 0;
+.acc {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border-radius: 16px;
+  background: var(--field);
+  border: 1px solid var(--line);
 }
 .line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 12px;
 }
-.badge {
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--primary);
-  color: #fff;
+.pico {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
 }
-.name {
+.who {
+  flex: 1;
+  min-width: 0;
+}
+.pname {
   font-weight: 600;
 }
-.vip {
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: rgba(217, 119, 6, 0.15);
-  color: var(--warn);
+.sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: 12.5px;
 }
-.spacer {
-  flex: 1;
+.nick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.nick .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.acts .del:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 .login {
   display: flex;
   gap: 16px;
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .login.token {
   flex-direction: column;
@@ -316,11 +340,12 @@ h3 {
 }
 .qr img,
 .qr-placeholder {
-  width: 180px;
-  height: 180px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  width: 176px;
+  height: 176px;
+  border-radius: 14px;
   background: #fff;
+  border: 1px solid var(--line);
+  display: block;
 }
 .qr-placeholder {
   display: flex;
@@ -331,23 +356,50 @@ h3 {
   opacity: 0.2;
 }
 .qr-info p {
-  margin: 6px 0;
+  margin: 4px 0;
+}
+.qr-hint {
+  font-weight: 550;
+}
+.qr-state {
+  color: var(--muted);
+  font-size: 13px;
+}
+.qr-state.ok {
+  color: var(--ok);
 }
 .row-btns {
   display: flex;
   gap: 8px;
-  margin-top: 8px;
-}
-.ok {
-  color: var(--ok);
-}
-.error {
-  color: var(--danger);
-  word-break: break-all;
-}
-.buttons {
-  display: flex;
-  justify-content: flex-end;
   margin-top: 10px;
+}
+@media (max-width: 600px) {
+  .line {
+    flex-wrap: wrap;
+  }
+  .acts {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .acts:empty {
+    display: none;
+  }
+  .login {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+  .login.token {
+    align-items: stretch;
+    text-align: left;
+  }
+  .row-btns {
+    justify-content: center;
+  }
+  .qr img,
+  .qr-placeholder {
+    width: 200px;
+    height: 200px;
+  }
 }
 </style>

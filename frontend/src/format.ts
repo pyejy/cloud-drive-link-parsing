@@ -50,3 +50,16 @@ export function percent(done: number, size: number): number {
   if (size <= 0) return 0
   return Math.min(100, (done / size) * 100)
 }
+
+// 各平台的标识色（任务图标、标签用）
+const providerColors: Record<string, string> = {
+  baidu: '#2f6bff',
+  quark: '#7a5cff',
+  pan123: '#f08a24',
+  mega: '#e5484d',
+  direct: '#64748b',
+}
+
+export function providerColor(id: string): string {
+  return providerColors[id] ?? '#64748b'
+}

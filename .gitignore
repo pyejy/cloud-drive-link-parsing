@@ -23,3 +23,5 @@ build/android/app/build/
 build/android/.gradle/
 build/android/local.properties
 build/android/build/
+# 安卓签名证书和密码（只在本机，务必另外备份）
+build/android/keystore/

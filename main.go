@@ -54,7 +54,7 @@ func main() {
 		Height:           760,
 		MinWidth:         720,
 		MinHeight:        480,
-		BackgroundColour: application.NewRGB(255, 255, 255),
+		BackgroundColour: application.NewRGB(232, 236, 242),
 		URL:              "/",
 	})
 	svc.setupDesktop(app, win)

@@ -1,31 +1,77 @@
+/* PanDL 界面：简约 + 磨砂玻璃 + 纯色背景。颜色都用变量，深色模式只换变量。 */
 :root {
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --text: #1f2328;
-  --muted: #6b7280;
-  --border: #e3e5e8;
-  --primary: #2563eb;
-  --primary-hover: #1d4ed8;
-  --danger: #dc2626;
-  --ok: #16a34a;
-  --warn: #d97706;
-  --bar-bg: #e8eaee;
-  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+  --bg: #e8ecf2;
+  --glass: rgba(255, 255, 255, 0.6);
+  --glass-strong: rgba(255, 255, 255, 0.84);
+  --glass-hover: rgba(255, 255, 255, 0.9);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --field: rgba(255, 255, 255, 0.66);
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.14);
+  --text: #0f172a;
+  --muted: #64748b;
+  --faint: #94a3b8;
+  --primary: #2f6bff;
+  --primary-hover: #1f5bf0;
+  --primary-soft: rgba(47, 107, 255, 0.1);
+  --on-primary: #fff;
+  --ok: #10a36c;
+  --ok-soft: rgba(16, 163, 108, 0.12);
+  --danger: #e5484d;
+  --danger-soft: rgba(229, 72, 77, 0.1);
+  --warn: #b7791f;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --bar-bg: rgba(15, 23, 42, 0.07);
+  --segment-bg: rgba(15, 23, 42, 0.05);
+  --mask: rgba(15, 23, 42, 0.16);
+  --toast-bg: rgba(15, 23, 42, 0.82);
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -14px rgba(15, 23, 42, 0.2);
+  --shadow-lg: 0 30px 70px -24px rgba(15, 23, 42, 0.4);
+  --blur: blur(24px) saturate(170%);
+  --radius: 18px;
+  --radius-sm: 10px;
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+  font-family: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Noto Sans SC", sans-serif;
   font-size: 14px;
+  line-height: 1.45;
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #17191c;
-    --panel: #202327;
-    --text: #e6e8eb;
-    --muted: #9aa0a8;
-    --border: #33373d;
-    --primary: #3b82f6;
-    --primary-hover: #60a5fa;
-    --bar-bg: #33373d;
+    color-scheme: dark;
+    --bg: #0f1218;
+    --glass: rgba(32, 37, 46, 0.55);
+    --glass-strong: rgba(30, 35, 44, 0.88);
+    --glass-hover: rgba(52, 58, 70, 0.7);
+    --glass-border: rgba(255, 255, 255, 0.07);
+    --field: rgba(255, 255, 255, 0.05);
+    --line: rgba(255, 255, 255, 0.07);
+    --line-strong: rgba(255, 255, 255, 0.13);
+    --text: #e7eaf0;
+    --muted: #8d97a8;
+    --faint: #5f6878;
+    --primary: #5b8cff;
+    --primary-hover: #7aa2ff;
+    --primary-soft: rgba(91, 140, 255, 0.16);
+    --ok: #34c88a;
+    --ok-soft: rgba(52, 200, 138, 0.14);
+    --danger: #ff6b6f;
+    --danger-soft: rgba(255, 107, 111, 0.14);
+    --warn: #f0b44c;
+    --warn-soft: rgba(240, 180, 76, 0.14);
+    --bar-bg: rgba(255, 255, 255, 0.08);
+    --segment-bg: rgba(255, 255, 255, 0.05);
+    --mask: rgba(0, 0, 0, 0.42);
+    --toast-bg: rgba(40, 45, 56, 0.92);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 36px -16px rgba(0, 0, 0, 0.6);
+    --shadow-lg: 0 30px 80px -20px rgba(0, 0, 0, 0.75);
   }
 }
 
@@ -42,70 +88,456 @@ body,
 
 body {
   background: var(--bg);
+  overflow: hidden;
 }
 
+::selection {
+  background: var(--primary-soft);
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 玻璃面板 ---------- */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+/* ---------- 按钮 ---------- */
 button {
   font: inherit;
+  font-size: 13.5px;
   color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  height: 34px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.1s;
 }
-
 button:hover:not(:disabled) {
-  border-color: var(--primary);
-  color: var(--primary);
+  background: var(--glass-hover);
+  border-color: var(--line-strong);
 }
-
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+  border-color: var(--primary);
+}
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
-
 button.primary {
   background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
+  border-color: transparent;
+  color: var(--on-primary);
+  box-shadow: 0 6px 16px -8px var(--primary);
 }
-
 button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
+  border-color: transparent;
+}
+button.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+button.danger-solid {
+  background: var(--danger);
+  border-color: transparent;
   color: #fff;
 }
-
-button.danger:hover:not(:disabled) {
-  border-color: var(--danger);
-  color: var(--danger);
+button.danger-solid:hover:not(:disabled) {
+  background: var(--danger);
+  filter: brightness(1.06);
 }
-
+/* 只有图标的按钮 */
+button.icon {
+  width: 34px;
+  padding: 0;
+}
+/* 透明按钮（工具栏、行内操作） */
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+button.ghost:hover:not(:disabled) {
+  background: var(--segment-bg);
+  border-color: transparent;
+  color: var(--text);
+}
+button.small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+button.small.icon {
+  width: 28px;
+  padding: 0;
+}
 button.link {
   border: none;
   background: none;
-  padding: 2px 6px;
+  height: auto;
+  padding: 0;
   color: var(--primary);
 }
 
+/* ---------- 输入框 ---------- */
 input,
 textarea,
 select {
   font: inherit;
   color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-
+input,
+select {
+  height: 36px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+}
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   outline: none;
   border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+  background: var(--glass-strong);
+}
+textarea {
+  resize: none;
+  width: 100%;
+}
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+  box-shadow: none;
 }
 
-textarea {
-  resize: vertical;
-  width: 100%;
+/* ---------- 分段选择（标签页） ---------- */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--segment-bg);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segmented::-webkit-scrollbar {
+  display: none;
+}
+.segmented button {
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 9px;
+  box-shadow: none;
+}
+.segmented button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+.segmented button.on {
+  background: var(--glass-strong);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  font-weight: 600;
+}
+.segmented .count {
+  font-size: 12px;
+  color: var(--faint);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 小标签 ---------- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--segment-bg);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.chip.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.chip.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.chip.primary {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+/* ---------- 弹窗 ---------- */
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
+  animation: fade-in 0.18s ease-out;
+}
+.dialog {
+  width: 460px;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  padding: 20px 22px;
+  border-radius: 22px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-lg);
+  animation: pop-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+.dialog-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+.dialog p {
+  margin: 8px 0;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+
+/* ---------- 通用小工具 ---------- */
+.muted {
+  color: var(--muted);
+}
+.faint {
+  color: var(--faint);
+}
+.small {
+  font-size: 12.5px;
+}
+.ok {
+  color: var(--ok);
+}
+.error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.spacer {
+  flex: 1;
+}
+.break {
+  overflow-wrap: anywhere;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.notice.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(24px + var(--safe-bottom));
+  transform: translateX(-50%);
+  max-width: min(520px, calc(100% - 32px));
+  padding: 10px 18px;
+  border-radius: 14px;
+  background: var(--toast-bg);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: #fff;
+  font-size: 13.5px;
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+  animation: pop-in 0.2s ease-out;
+}
+
+/* ---------- 手机：弹窗改成从底部滑出的面板 ---------- */
+@media (max-width: 600px) {
+  .mask {
+    align-items: flex-end;
+    padding: var(--safe-top) 0 0;
+  }
+  .dialog {
+    width: 100%;
+    max-height: 92%;
+    border-radius: 24px 24px 0 0;
+    padding: 18px 18px calc(18px + var(--safe-bottom));
+    border-bottom: none;
+    animation: sheet-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .dialog-foot button {
+    flex: 1;
+  }
+  button {
+    height: 38px;
+  }
+  input,
+  select {
+    height: 40px;
+    font-size: 15px;
+  }
+}
+
+/* ---------- 加载中 ---------- */
+.spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--primary-soft);
+  border-top-color: var(--primary);
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+.spinner.small {
+  width: 13px;
+  height: 13px;
+  border-width: 2px;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 开关 ---------- */
+input[type='checkbox'].switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--line-strong);
+  border: none;
+  transition: background 0.2s;
+  flex-shrink: 0;
+}
+input[type='checkbox'].switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s;
+}
+input[type='checkbox'].switch:checked {
+  background: var(--primary);
+}
+input[type='checkbox'].switch:checked::before {
+  transform: translateX(16px);
+}
+input[type='checkbox'].switch:focus-visible {
+  box-shadow: 0 0 0 3px var(--primary-soft);
 }

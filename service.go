@@ -187,6 +187,18 @@ func (s *DownloadService) SaveSettings(st config.Settings) (config.Settings, err
 // Platform 返回运行平台（windows、android 等），界面据此隐藏手机上用不了的功能。
 func (s *DownloadService) Platform() string { return runtime.GOOS }
 
+// SafeArea 返回手机屏幕的安全区域（状态栏、底部手势条占用的物理像素，JSON：top/bottom/left/right）；电脑上为空。
+func (s *DownloadService) SafeArea() string { return application.Mobile.SafeAreaJSON() }
+
+// SetStatusBarDark 设置手机状态栏图标颜色：dark 为 true 时用深色图标（浅色界面），否则用浅色图标。电脑上无效。
+func (s *DownloadService) SetStatusBarDark(dark bool) {
+	style := "light"
+	if dark {
+		style = "dark"
+	}
+	application.Mobile.SetStatusBar(`{"style":"` + style + `"}`)
+}
+
 // CheckClipboard 立即看一次剪贴板，返回新出现的分享链接（手机上在切回软件时调用，不在后台轮询）。
 func (s *DownloadService) CheckClipboard() []share.Link {
 	out := []share.Link{}

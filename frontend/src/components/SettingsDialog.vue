@@ -4,6 +4,7 @@ import { DownloadService } from '../../bindings/pandl'
 import type { Settings } from '../../bindings/pandl/internal/config'
 import { errText } from '../format'
 import { isMobile } from '../platform'
+import Icon from './Icon.vue'
 
 const props = defineProps<{ settings: Settings }>()
 const emit = defineEmits<{ close: []; saved: [s: Settings] }>()
@@ -43,50 +44,71 @@ async function save() {
 
 <template>
   <div class="mask" @click.self="emit('close')">
-    <div class="dialog">
-      <h3>设置</h3>
-      <label>
-        <span>默认下载目录</span>
-        <div class="inline">
-          <input v-model="form.downloadDir" />
-          <button v-if="!isMobile" @click="browse">浏览…</button>
+    <div class="dialog settings">
+      <div class="dialog-head">
+        <h3>设置</h3>
+        <button class="ghost icon" title="关闭" @click="emit('close')"><Icon name="close" /></button>
+      </div>
+
+      <section class="group">
+        <div class="group-title">下载</div>
+        <label class="field">
+          <span>默认下载目录</span>
+          <div class="inline">
+            <input v-model="form.downloadDir" spellcheck="false" />
+            <button v-if="!isMobile" @click="browse"><Icon name="folder" :size="16" />浏览</button>
+          </div>
+        </label>
+        <div class="grid">
+          <label class="field">
+            <span>同时下载数</span>
+            <input type="number" min="1" max="20" v-model="form.maxConcurrent" />
+          </label>
+          <label class="field">
+            <span>每个任务的连接数</span>
+            <input type="number" min="1" max="64" v-model="form.connsPerTask" />
+          </label>
+          <label class="field">
+            <span>全局限速（KB/s）</span>
+            <input type="number" min="0" v-model="form.speedLimitKB" />
+          </label>
+          <label class="field">
+            <span>失败后自动重试</span>
+            <input type="number" min="0" max="20" v-model="form.maxAutoRetries" />
+          </label>
         </div>
-      </label>
-      <label>
-        <span>同时下载的任务数</span>
-        <input type="number" min="1" max="20" v-model="form.maxConcurrent" />
-      </label>
-      <label>
-        <span>每个任务的连接数</span>
-        <input type="number" min="1" max="64" v-model="form.connsPerTask" />
-        <small>连接越多通常越快。部分网盘会按会员等级自动减少（例如百度网盘非会员只用 1 个连接，避免被风控）。</small>
-      </label>
-      <label>
-        <span>全局限速（KB/s，0 表示不限速）</span>
-        <input type="number" min="0" v-model="form.speedLimitKB" />
-      </label>
-      <label>
-        <span>失败后自动重试次数</span>
-        <input type="number" min="0" max="20" v-model="form.maxAutoRetries" />
-      </label>
-      <label>
-        <span>代理地址（如 127.0.0.1:7890，留空不使用，重启后生效）</span>
-        <input v-model="form.proxy" placeholder="不使用代理" />
-      </label>
-      <label v-if="!isMobile">
-        <span>点窗口右上角的关闭按钮时</span>
-        <select v-model="form.closeAction">
-          <option value="">每次询问</option>
-          <option value="tray">最小化到托盘（继续下载）</option>
-          <option value="quit">退出程序（下次打开自动继续下载）</option>
-        </select>
-      </label>
-      <label class="check">
-        <input type="checkbox" v-model="form.clipboardWatch" />
-        <span>复制了网盘分享链接时，自动弹出解析窗口</span>
-      </label>
-      <p v-if="error" class="error">{{ error }}</p>
-      <div class="buttons">
+        <p class="tip">限速填 0 表示不限速。连接越多通常越快；部分网盘会按会员等级自动减少（例如百度网盘非会员只用 1 个连接，避免被风控）。</p>
+      </section>
+
+      <section class="group">
+        <div class="group-title">网络</div>
+        <label class="field">
+          <span>代理地址（重启后生效）</span>
+          <input v-model="form.proxy" placeholder="例如 127.0.0.1:7890，留空不使用" spellcheck="false" />
+        </label>
+      </section>
+
+      <section class="group">
+        <div class="group-title">使用习惯</div>
+        <label v-if="!isMobile" class="field">
+          <span>点窗口右上角的关闭按钮时</span>
+          <select v-model="form.closeAction">
+            <option value="">每次询问</option>
+            <option value="tray">最小化到托盘（继续下载）</option>
+            <option value="quit">退出程序（下次打开自动继续下载）</option>
+          </select>
+        </label>
+        <label class="switch-row">
+          <span>
+            复制分享链接时自动弹出解析窗口
+            <small v-if="isMobile">（切回 PanDL 时检查剪贴板）</small>
+          </span>
+          <input type="checkbox" class="switch" v-model="form.clipboardWatch" />
+        </label>
+      </section>
+
+      <p v-if="error" class="error small">{{ error }}</p>
+      <div class="dialog-foot">
         <button @click="emit('close')">取消</button>
         <button class="primary" :disabled="saving" @click="save">保存</button>
       </div>
@@ -95,49 +117,38 @@ async function save() {
 </template>
 
 <style scoped>
-.mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 10;
+.settings {
+  width: 540px;
 }
-.dialog {
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 20px 22px;
-  width: 520px;
-  max-width: 100%;
-  max-height: 100%;
-  overflow: auto;
+.group {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
 }
-h3 {
-  margin: 0 0 14px;
+.group:first-of-type {
+  border-top: none;
+  padding-top: 0;
 }
-label {
+.group-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  margin-bottom: 10px;
+}
+.field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
-label > span {
+.field > span {
   font-size: 13px;
   color: var(--muted);
 }
-small {
-  color: var(--muted);
-  font-size: 12px;
-}
-label.check {
-  flex-direction: row;
-  align-items: center;
-}
-label.check > span {
-  color: inherit;
-  font-size: 14px;
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
 }
 .inline {
   display: flex;
@@ -147,12 +158,20 @@ label.check > span {
   flex: 1;
   min-width: 0;
 }
-.buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+.tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
 }
-.error {
-  color: var(--danger);
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.switch-row small {
+  color: var(--faint);
 }
 </style>

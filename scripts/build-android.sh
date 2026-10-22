@@ -56,6 +56,20 @@ for jni in arm64-v8a x86_64; do
   $keep || rm -rf "build/android/app/src/main/jniLibs/$jni"
 done
 
+# 签名：优先用 build/android/keystore/signing.properties 里的 PanDL 专用证书（不进 Git，务必备份）。
+# 同一把证书签出的新版才能覆盖安装旧版；没有这个文件时退回本机调试证书。
+SIGN=build/android/keystore/signing.properties
+if [ -z "${ANDROID_KEYSTORE_FILE:-}" ] && [ -f "$SIGN" ]; then
+  prop() { grep -E "^$1=" "$SIGN" | head -1 | cut -d= -f2- | tr -d '\r'; }
+  export ANDROID_KEYSTORE_FILE="$(cygpath -m "$(pwd)/build/android/keystore/$(prop storeFile)")"
+  export ANDROID_KEYSTORE_PASSWORD="$(prop storePassword)"
+  export ANDROID_KEY_ALIAS="$(prop keyAlias)"
+  export ANDROID_KEY_PASSWORD="$(prop keyPassword)"
+  echo "== 使用 PanDL 专用签名证书"
+else
+  echo "== 没有找到 $SIGN，使用本机调试证书签名"
+fi
+
 echo "== Gradle 打包"
 (cd build/android && JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$SDK" ./gradlew.bat assembleRelease --console=plain)
 

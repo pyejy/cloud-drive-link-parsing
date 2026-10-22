@@ -13,7 +13,8 @@ import AccountsDialog from './components/AccountsDialog.vue'
 import CaptchaDialog from './components/CaptchaDialog.vue'
 import type { AccountView } from '../bindings/pandl/internal/core'
 import type { TasksChanged } from '../bindings/pandl'
-import { errText, formatSpeed } from './format'
+import Icon from './components/Icon.vue'
+import { errText, formatSpeed, providerName } from './format'
 import { isMobile, loadPlatform } from './platform'
 
 const tasks = ref<TaskView[]>([])
@@ -60,12 +61,8 @@ function onAccountsChanged() {
 
 const canLogin = (provider: string) => accounts.value.some((a) => a.provider === provider && a.canLogin)
 
-const loginSummary = computed(() =>
-  accounts.value
-    .filter((a) => a.loggedIn)
-    .map((a) => `${a.providerName}：${a.nickname || '已登录'}`)
-    .join('　'),
-)
+// 顶栏只显示各网盘是否已登录（不显示昵称：123 的昵称是手机号）
+const loginAccounts = computed(() => accounts.value.filter((a) => a.canLogin))
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 
 function showToast(msg: string) {
@@ -318,53 +315,86 @@ onUnmounted(() => {
 <template>
   <div class="app">
     <CaptchaDialog />
-    <header>
-      <div class="title">PanDL <span class="muted">网盘下载器</span></div>
-      <div class="stats">
-        <span v-if="loginSummary" class="muted">{{ loginSummary }}</span>
-        <span>总速度 <b>{{ formatSpeed(totalSpeed) }}</b></span>
-        <span>下载中 <b>{{ running }}</b></span>
+    <header class="topbar">
+      <div class="brand">
+        <img class="logo" src="/logo.png" alt="" />
+        <span class="brand-name">PanDL</span>
+        <span class="brand-sub">网盘下载器</span>
+      </div>
+      <div class="top-actions">
+        <div class="speed" :class="{ active: running > 0 }" :title="`正在下载 ${running} 个任务`">
+          <Icon name="download" :size="15" />
+          <span class="num">{{ formatSpeed(totalSpeed) }}</span>
+          <span v-if="running > 0" class="badge">{{ running }}</span>
+        </div>
+        <button class="accounts-btn" title="账号" @click="openAccounts()">
+          <span
+            v-for="a in loginAccounts"
+            :key="a.provider"
+            class="acct"
+            :class="{ on: a.loggedIn }"
+            :title="`${a.providerName}：${a.loggedIn ? '已登录' : '未登录'}`"
+          >
+            <i class="dot"></i><span class="acct-name">{{ providerName(a.provider) }}</span>
+          </span>
+          <Icon v-if="loginAccounts.length === 0" name="user" :size="17" />
+        </button>
+        <button class="icon" title="设置" :disabled="!settings" @click="showSettings = true">
+          <Icon name="settings" />
+        </button>
       </div>
     </header>
 
-    <section class="add panel">
+    <section class="composer glass">
       <textarea
         v-model="linkText"
         rows="3"
-        placeholder="粘贴网盘分享链接或下载链接，可以直接粘贴整段分享文案（会自动识别链接和提取码），按 Ctrl+Enter 解析。&#10;支持：百度网盘、夸克网盘、123云盘（在「账号」里扫码登录后下载）、Mega 和普通直链（不用登录）。复制了分享链接时会自动弹出解析窗口。"
+        placeholder="粘贴分享链接或整段分享文案，自动识别链接和提取码"
         @keydown.ctrl.enter="addLinks"
       ></textarea>
-      <div class="add-bar">
-        <span class="muted">保存到</span>
-        <input class="dir" v-model="saveDir" :title="saveDir" />
-        <button v-if="!isMobile" @click="chooseDir">更改…</button>
+      <div class="composer-bar">
+        <label class="dir-field" :title="saveDir">
+          <Icon name="folder" :size="16" />
+          <input v-model="saveDir" spellcheck="false" aria-label="保存到" />
+          <button v-if="!isMobile" class="ghost small" @click="chooseDir">更改</button>
+        </label>
         <span class="spacer"></span>
-        <button @click="pasteFromClipboard">从剪贴板粘贴</button>
-        <button class="primary" :disabled="adding || !linkText.trim()" @click="addLinks">解析并下载</button>
+        <button @click="pasteFromClipboard"><Icon name="clipboard" :size="16" />粘贴</button>
+        <button class="primary" :disabled="adding || !linkText.trim()" @click="addLinks">
+          <Icon name="download" :size="16" />解析下载
+        </button>
       </div>
-      <ul v-if="addErrors.length" class="errors">
-        <li v-for="(e, i) in addErrors" :key="i">{{ e }}</li>
-      </ul>
-      <p v-if="storageWarning" class="storage-warning">{{ storageWarning }}</p>
+      <p v-if="!isMobile" class="hint">支持百度网盘、夸克网盘、123云盘、Mega 和普通直链 · 复制链接会自动弹出解析 · Ctrl+Enter 解析</p>
+      <div v-if="addErrors.length" class="notice danger">
+        <Icon name="alert" :size="16" />
+        <div>
+          <div v-for="(e, i) in addErrors" :key="i">{{ e }}</div>
+        </div>
+      </div>
+      <div v-if="storageWarning" class="notice"><Icon name="alert" :size="16" /><span>{{ storageWarning }}</span></div>
     </section>
 
-    <section class="list panel">
+    <section class="tasks glass">
       <div class="toolbar">
-        <div class="tabs">
-          <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 {{ counts.all }}</button>
-          <button :class="{ on: filter === 'active' }" @click="filter = 'active'">进行中 {{ counts.active }}</button>
-          <button :class="{ on: filter === 'done' }" @click="filter = 'done'">已完成 {{ counts.done }}</button>
+        <div class="segmented">
+          <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部 <span class="count">{{ counts.all }}</span></button>
+          <button :class="{ on: filter === 'active' }" @click="filter = 'active'">进行中 <span class="count">{{ counts.active }}</span></button>
+          <button :class="{ on: filter === 'done' }" @click="filter = 'done'">已完成 <span class="count">{{ counts.done }}</span></button>
           <button v-if="counts.failed > 0" :class="{ on: filter === 'failed' }" @click="filter = 'failed'">
-            失败 {{ counts.failed }}
+            失败 <span class="count">{{ counts.failed }}</span>
           </button>
         </div>
         <span class="spacer"></span>
-        <button v-if="counts.failed > 0" @click="retryFailed">重试失败</button>
-        <button @click="resumeAll">全部开始</button>
-        <button @click="pauseAll">全部暂停</button>
-        <button @click="clearCompleted">清除已完成</button>
-        <button @click="openAccounts()">账号</button>
-        <button @click="showSettings = true" :disabled="!settings">设置</button>
+        <div class="tool-actions">
+          <button v-if="counts.failed > 0" class="ghost small" title="重试失败的任务" @click="retryFailed">
+            <Icon name="retry" :size="16" /><span class="label">重试失败</span>
+          </button>
+          <button class="ghost small" title="全部开始" @click="resumeAll"><Icon name="play" :size="15" /><span class="label">全部开始</span></button>
+          <button class="ghost small" title="全部暂停" @click="pauseAll"><Icon name="pause" :size="16" /><span class="label">全部暂停</span></button>
+          <button class="ghost small" title="清除已完成（不删除文件）" @click="clearCompleted">
+            <Icon name="done" :size="16" /><span class="label">清除已完成</span>
+          </button>
+        </div>
       </div>
       <div class="rows">
         <TaskRow
@@ -379,7 +409,11 @@ onUnmounted(() => {
           @open-folder="openFolder"
           @open-file="openFile"
         />
-        <div v-if="shown.length === 0" class="empty muted">暂无任务</div>
+        <div v-if="shown.length === 0" class="empty">
+          <img class="empty-logo" src="/logo.png" alt="" />
+          <p class="empty-title">{{ tasks.length === 0 ? '还没有下载任务' : '这里没有任务' }}</p>
+          <p class="faint small">复制网盘分享链接，PanDL 会自动识别并弹出解析窗口</p>
+        </div>
       </div>
     </section>
 
@@ -407,24 +441,24 @@ onUnmounted(() => {
 
     <div v-if="removing" class="mask" @click.self="removing = null">
       <div class="dialog">
-        <h3>删除任务</h3>
+        <div class="dialog-head"><h3>删除任务</h3></div>
         <p class="break">{{ removing.name }}</p>
-        <p v-if="removing.status !== 'completed'" class="muted">未下载完的临时文件会一起删除。</p>
+        <p v-if="removing.status !== 'completed'" class="muted small">未下载完的临时文件会一起删除。</p>
         <label v-else class="check"><input type="checkbox" v-model="removeFileToo" /> 同时删除已下载的文件</label>
-        <div class="buttons">
+        <div class="dialog-foot">
           <button @click="removing = null">取消</button>
-          <button class="primary" @click="confirmRemove">删除</button>
+          <button class="danger-solid" @click="confirmRemove"><Icon name="trash" :size="16" />删除</button>
         </div>
       </div>
     </div>
 
     <div v-if="closeAsk" class="mask" @click.self="closeAsk = null">
       <div class="dialog">
-        <h3>关闭 PanDL</h3>
+        <div class="dialog-head"><h3>关闭 PanDL</h3></div>
         <p v-if="closeAsk.unfinished > 0">还有 {{ closeAsk.unfinished }} 个任务没下载完。</p>
-        <p class="muted">最小化到托盘（屏幕右下角）后会继续下载；退出后，没下完的任务下次打开时自动继续。</p>
-        <label class="check"><input type="checkbox" v-model="closeRemember" /> 记住我的选择，不再询问（可在设置里修改）</label>
-        <div class="buttons">
+        <p class="muted small">最小化到托盘（屏幕右下角）后会继续下载；退出后，没下完的任务下次打开时自动继续。</p>
+        <label class="check remember"><input type="checkbox" v-model="closeRemember" /> 记住我的选择，不再询问（可在设置里修改）</label>
+        <div class="dialog-foot">
           <button @click="closeAsk = null">取消</button>
           <button @click="chooseClose('quit')">退出程序</button>
           <button class="primary" @click="chooseClose('tray')">最小化到托盘</button>
@@ -441,172 +475,271 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 12px 16px 16px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: calc(14px + var(--safe-top)) 18px calc(18px + var(--safe-bottom));
+  gap: 14px;
+}
+
+/* 顶栏 */
+.topbar {
+  display: flex;
+  align-items: center;
   gap: 12px;
 }
-header {
+.brand {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
-.title {
+.logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  box-shadow: 0 6px 14px -6px rgba(47, 107, 255, 0.7);
+}
+.brand-name {
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
-.stats {
-  display: flex;
-  gap: 18px;
-  font-variant-numeric: tabular-nums;
-}
-.muted {
+.brand-sub {
   color: var(--muted);
-  font-weight: normal;
+  font-size: 13px;
+  margin-top: 2px;
 }
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.add {
-  padding: 12px;
-}
-.add-bar {
+.top-actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 8px;
+}
+.speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background 0.2s, color 0.2s;
+}
+.speed.active {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: transparent;
+  font-weight: 600;
+}
+.speed .badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.accounts-btn {
+  gap: 12px;
+}
+.acct {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.acct .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.6;
+}
+.acct.on {
+  color: var(--text);
+}
+.acct.on .dot {
+  background: var(--ok);
+  opacity: 1;
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+/* 输入区 */
+.composer {
+  padding: 12px 12px 10px;
+}
+.composer textarea {
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  font-size: 14.5px;
+  box-shadow: none;
+}
+.composer textarea:focus {
+  background: transparent;
+  box-shadow: none;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
   flex-wrap: wrap;
 }
-.dir {
-  flex: 0 1 380px;
-  min-width: 120px;
+.dir-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 3px 0 10px;
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  flex: 0 1 440px;
+  min-width: 0;
+  cursor: text;
 }
-.spacer {
+.dir-field:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.dir-field input {
   flex: 1;
-}
-.errors {
-  margin: 8px 0 0;
-  padding-left: 20px;
-  color: var(--danger);
+  min-width: 0;
+  height: 30px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
   font-size: 13px;
+  box-shadow: none;
 }
-.list {
+.dir-field input:focus {
+  background: transparent;
+  box-shadow: none;
+}
+.hint {
+  margin: 8px 6px 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+/* 任务列表 */
+.tasks {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
 }
-.tabs {
+.tool-actions {
   display: flex;
-  gap: 4px;
-}
-.tabs button {
-  border-color: transparent;
-}
-.tabs button.on {
-  border-color: var(--primary);
-  color: var(--primary);
+  gap: 2px;
+  flex-shrink: 0;
 }
 .rows {
   flex: 1;
   overflow: auto;
 }
 .empty {
-  text-align: center;
-  padding: 40px 0;
-}
-.mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  z-index: 10;
+  min-height: 100%;
+  padding: 32px 24px;
+  text-align: center;
 }
-.dialog {
-  background: var(--panel);
-  border-radius: 10px;
-  padding: 20px 22px;
-  width: 440px;
-  max-width: 100%;
+.empty-logo {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  margin-bottom: 12px;
+  opacity: 0.85;
+  box-shadow: 0 14px 30px -14px rgba(47, 107, 255, 0.7);
 }
-.dialog h3 {
-  margin: 0 0 10px;
+.empty-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
 }
-.break {
-  word-break: break-all;
+.empty p {
+  margin: 0;
 }
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 12px 0;
-}
-.buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  background: rgba(30, 30, 30, 0.9);
-  color: #fff;
-  padding: 8px 16px;
-  border-radius: 8px;
-  max-width: 80%;
-  z-index: 20;
-}
-.storage-warning {
-  margin: 8px 0 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(217, 119, 6, 0.12);
-  color: var(--warn);
+.remember {
+  margin-top: 12px;
   font-size: 13px;
 }
+
 /* 手机竖屏 */
 @media (max-width: 600px) {
   .app {
-    padding: 8px 8px 10px;
+    padding: calc(10px + var(--safe-top)) 10px calc(10px + var(--safe-bottom));
+    gap: 10px;
+  }
+  .brand-sub,
+  .acct-name,
+  .tool-actions .label {
+    display: none;
+  }
+  .accounts-btn {
     gap: 8px;
+    padding: 0 12px;
   }
-  header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
+  .speed {
+    height: 38px;
   }
-  .stats {
-    gap: 12px;
-    flex-wrap: wrap;
-    font-size: 13px;
+  .composer {
+    padding: 10px;
   }
-  .add {
-    padding: 8px;
-  }
-  .dir {
+  .composer-bar .dir-field {
     flex: 1 1 100%;
+    height: 38px;
+  }
+  .composer-bar > button {
+    flex: 1;
+  }
+  .composer-bar .spacer {
+    display: none;
+  }
+  .composer textarea {
+    height: 60px;
   }
   .toolbar {
     padding: 8px;
-    gap: 6px;
+    flex-wrap: wrap;
+    row-gap: 4px;
   }
-  .toolbar button {
-    padding: 4px 8px;
-    font-size: 13px;
+  .segmented {
+    flex: 1 1 100%;
+  }
+  .segmented button {
+    flex: 1;
+    padding: 0 6px;
+  }
+  .tool-actions {
+    margin-left: auto;
+  }
+  .tool-actions button {
+    width: 36px;
+    padding: 0;
   }
 }
 </style>
