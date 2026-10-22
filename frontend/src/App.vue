@@ -16,6 +16,7 @@ import type { TasksChanged } from '../bindings/pandl'
 import Icon from './components/Icon.vue'
 import { errText, formatSpeed, providerName } from './format'
 import { isMobile, loadPlatform } from './platform'
+import { applyTheme, resolvedTheme } from './theme'
 
 const tasks = ref<TaskView[]>([])
 const totalSpeed = ref(0)
@@ -253,7 +254,20 @@ async function confirmRemove() {
   if (t) await call(() => DownloadService.Remove(t.id, removeFileToo.value))
 }
 
+// 顶栏的太阳 / 月亮按钮：在浅色和深色之间切换（设置里还可以选“跟随系统”）
+async function toggleTheme() {
+  if (!settings.value) return
+  const next = resolvedTheme.value === 'dark' ? 'light' : 'dark'
+  applyTheme(next)
+  try {
+    settings.value = await DownloadService.SaveSettings({ ...settings.value, theme: next })
+  } catch (e) {
+    showToast(errText(e))
+  }
+}
+
 function onSettingsSaved(s: Settings) {
+  applyTheme(s.theme)
   if (settings.value && saveDir.value === settings.value.downloadDir) saveDir.value = s.downloadDir
   settings.value = s
   showSettings.value = false
@@ -293,6 +307,7 @@ onMounted(async () => {
   loadAccounts()
   await call(async () => {
     settings.value = await DownloadService.GetSettings()
+    applyTheme(settings.value.theme)
     saveDir.value = settings.value.downloadDir
     tasks.value = (await DownloadService.ListTasks()) ?? []
     rebuildIndex()
@@ -338,6 +353,14 @@ onUnmounted(() => {
             <i class="dot"></i><span class="acct-name">{{ providerName(a.provider) }}</span>
           </span>
           <Icon v-if="loginAccounts.length === 0" name="user" :size="17" />
+        </button>
+        <button
+          class="icon"
+          :title="resolvedTheme === 'dark' ? '切换到浅色' : '切换到深色'"
+          :disabled="!settings"
+          @click="toggleTheme"
+        >
+          <Icon :name="resolvedTheme === 'dark' ? 'sun' : 'moon'" />
         </button>
         <button class="icon" title="设置" :disabled="!settings" @click="showSettings = true">
           <Icon name="settings" />
@@ -699,6 +722,9 @@ onUnmounted(() => {
   .tool-actions .label {
     display: none;
   }
+  .top-actions {
+    gap: 6px;
+  }
   .accounts-btn {
     gap: 8px;
     padding: 0 12px;
@@ -740,6 +766,12 @@ onUnmounted(() => {
   .tool-actions button {
     width: 36px;
     padding: 0;
+  }
+}
+/* 很窄的手机：顶栏只留 Logo 图标 */
+@media (max-width: 420px) {
+  .brand-name {
+    display: none;
   }
 }
 </style>

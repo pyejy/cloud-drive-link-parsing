@@ -1,6 +1,7 @@
 // 运行平台：手机上隐藏用不了的功能（选择文件夹、打开所在文件夹、托盘相关设置），并处理状态栏。
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { DownloadService } from '../bindings/pandl'
+import { resolvedTheme } from './theme'
 
 export const platform = ref('')
 export const isMobile = computed(() => platform.value === 'android' || platform.value === 'ios')
@@ -24,7 +25,6 @@ export function loadPlatform(): Promise<void> {
 // 手机上界面铺满整个屏幕（包括状态栏下面）：读取状态栏 / 手势条的高度留出空白，
 // 并让状态栏图标颜色跟随浅色 / 深色主题。
 function setupMobileChrome() {
-  const dark = window.matchMedia('(prefers-color-scheme: dark)')
   const apply = async () => {
     try {
       const raw = await DownloadService.SafeArea()
@@ -36,9 +36,9 @@ function setupMobileChrome() {
     } catch {
       /* 忽略 */
     }
-    DownloadService.SetStatusBarDark(!dark.matches).catch(() => {})
+    DownloadService.SetStatusBarDark(resolvedTheme.value !== 'dark').catch(() => {})
   }
   apply()
-  dark.addEventListener('change', apply)
+  watch(resolvedTheme, apply)
   window.addEventListener('resize', apply)
 }

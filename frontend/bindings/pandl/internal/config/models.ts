@@ -44,4 +44,9 @@ export interface Settings {
      * 点关闭按钮时：CloseAsk 询问、CloseToTray 最小化到托盘、CloseQuit 退出
      */
     "closeAction": string;
+
+    /**
+     * 外观：ThemeSystem 跟随系统、ThemeLight 浅色、ThemeDark 深色
+     */
+    "theme": string;
 }

@@ -18,6 +18,7 @@ const tokenInput = ref('')
 const message = ref('')
 const error = ref('')
 const busy = ref(false)
+const reveal = ref(false) // 账号名（123 是手机号）默认不显示，点眼睛图标才临时显示
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let alive = true
 
@@ -96,7 +97,7 @@ async function poll() {
 
 function finishLogin(nickname?: string) {
   stopPolling()
-  message.value = `登录成功${nickname ? '：' + nickname : ''}`
+  message.value = reveal.value && nickname ? `登录成功：${nickname}` : '登录成功'
   active.value = ''
   qr.value = null
   tokenInput.value = ''
@@ -182,6 +183,14 @@ onUnmounted(() => {
     <div class="dialog accounts">
       <div class="dialog-head">
         <h3>账号</h3>
+        <button
+          v-if="accounts.some((x) => x.loggedIn && x.nickname)"
+          class="ghost icon"
+          :title="reveal ? '隐藏账号名' : '显示账号名'"
+          @click="reveal = !reveal"
+        >
+          <Icon :name="reveal ? 'eyeOff' : 'eye'" />
+        </button>
         <button class="ghost icon" title="关闭" @click="emit('close')"><Icon name="close" /></button>
       </div>
       <p class="faint small intro">
@@ -199,7 +208,7 @@ onUnmounted(() => {
             <div class="pname">{{ a.providerName }}</div>
             <div class="sub">
               <template v-if="a.loggedIn">
-                <span class="nick"><i class="dot"></i>{{ a.nickname || '已登录' }}</span>
+                <span class="nick"><i class="dot"></i>{{ reveal && a.nickname ? a.nickname : '已登录' }}</span>
                 <span v-if="a.vip" class="chip warn">{{ a.vip }}</span>
                 <span v-else class="faint">非会员</span>
                 <span v-if="a.expiresAt" class="faint">有效期至 {{ expiry(a.expiresAt) }}</span>

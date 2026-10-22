@@ -90,6 +90,14 @@ async function save() {
 
       <section class="group">
         <div class="group-title">使用习惯</div>
+        <label class="field">
+          <span>外观</span>
+          <select v-model="form.theme">
+            <option value="">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </label>
         <label v-if="!isMobile" class="field">
           <span>点窗口右上角的关闭按钮时</span>
           <select v-model="form.closeAction">

@@ -258,6 +258,10 @@ const sizeText = computed(() => {
   .err {
     flex-basis: 100%;
     white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
   }
   .actions button {
     width: 32px;

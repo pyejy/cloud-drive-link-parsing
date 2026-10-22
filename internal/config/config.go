@@ -13,7 +13,15 @@ type Settings struct {
 	Proxy          string `json:"proxy"`          // 代理地址，如 127.0.0.1:7890；空表示不用（重启后生效）
 	ClipboardWatch bool   `json:"clipboardWatch"` // 复制了网盘分享链接时自动弹出解析窗口
 	CloseAction    string `json:"closeAction"`    // 点关闭按钮时：CloseAsk 询问、CloseToTray 最小化到托盘、CloseQuit 退出
+	Theme          string `json:"theme"`          // 外观：ThemeSystem 跟随系统、ThemeLight 浅色、ThemeDark 深色
 }
+
+// 外观主题。
+const (
+	ThemeSystem = ""      // 跟随系统
+	ThemeLight  = "light" // 浅色
+	ThemeDark   = "dark"  // 深色
+)
 
 // 点窗口关闭按钮时的行为。
 const (
@@ -50,6 +58,9 @@ func (s *Settings) Normalize(def Settings) {
 	s.Proxy = strings.TrimSpace(s.Proxy)
 	if s.CloseAction != CloseToTray && s.CloseAction != CloseQuit {
 		s.CloseAction = CloseAsk
+	}
+	if s.Theme != ThemeLight && s.Theme != ThemeDark {
+		s.Theme = ThemeSystem
 	}
 }
 
