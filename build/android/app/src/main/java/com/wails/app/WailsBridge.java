@@ -429,6 +429,25 @@ public class WailsBridge {
         mainHandler.post(() -> {
             try {
                 JSONObject opts = new JSONObject(json);
+                // PanDL：{"file": 路径} 表示用其他应用打开这个文件（系统“打开方式”选择器）
+                String file = opts.optString("file", "");
+                if (!file.isEmpty()) {
+                    java.io.File f = new java.io.File(file);
+                    Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                            activity, activity.getPackageName() + ".fileprovider", f);
+                    String name = f.getName();
+                    int dot = name.lastIndexOf('.');
+                    String mime = dot >= 0
+                            ? android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase())
+                            : null;
+                    Intent view = new Intent(Intent.ACTION_VIEW);
+                    view.setDataAndType(uri, mime != null ? mime : "*/*");
+                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Intent chooser = Intent.createChooser(view, "打开方式");
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    activity.startActivity(chooser);
+                    return;
+                }
                 String text = opts.optString("text", "");
                 String url = opts.optString("url", "");
                 StringBuilder body = new StringBuilder();

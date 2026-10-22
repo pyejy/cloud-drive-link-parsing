@@ -63,6 +63,16 @@ func (s *DownloadService) trayUpdater() func(queue.Progress) {
 	}
 }
 
+// openPath 用其他应用打开文件（系统“打开方式”选择器）。
+func openPath(path string) error {
+	payload, _ := json.Marshal(map[string]string{"file": path})
+	application.Mobile.Share(string(payload))
+	return nil
+}
+
+// revealFile 手机上没有“在文件夹中显示”，同样用其他应用打开。
+func revealFile(path string) error { return openPath(path) }
+
 // platformDataDir 返回应用私有目录（其他应用读不到，卸载时删除）。
 func platformDataDir() string {
 	if d := application.Mobile.StoragePath(); d != "" {

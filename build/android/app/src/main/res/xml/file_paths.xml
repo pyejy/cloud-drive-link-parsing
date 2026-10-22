@@ -3,4 +3,6 @@
     <!-- Camera captures are written here and shared with the camera app via the
          FileProvider. -->
     <cache-path name="captures" path="captures/" />
+    <!-- PanDL：下载到公共存储（如 下载/PanDL）的文件，用其他应用打开时需要 -->
+    <external-path name="external" path="." />
 </paths>
