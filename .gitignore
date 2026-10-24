@@ -25,3 +25,19 @@ build/android/local.properties
 build/android/build/
 # 安卓签名证书和密码（只在本机，务必另外备份）
 build/android/keystore/
+
+# Local secrets and runtime data (keep build source files)
+.env
+.env.*
+!.env.example
+.claude/
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*.pfx
