@@ -1,6 +1,17 @@
 # PanDL 网盘下载器
 
 解析百度网盘、夸克网盘、123云盘、Mega 等平台的分享链接并直接下载的软件，有电脑版（Windows）和安卓版。
+
+## 下载
+
+到 [Releases 发布页](https://github.com/MoyerZhang-Claude/cloud-drive-link-parsing/releases/latest) 下载最新版：
+
+- **电脑版**：`PanDL-x.x.x-windows.exe`，下载后双击运行，无需安装（Windows 10/11）
+- **安卓版**：`PanDL-x.x.x-android.apk`，手机下载后点击安装
+
+程序没有代码签名，Windows 若提示“已保护你的电脑”，点“更多信息 → 仍要运行”。
+
+## 开发
 设计方案见 [docs/设计方案.md](docs/设计方案.md)。
 继续开发或与 Claude Code/Codex 交接前，请先读 [docs/交接记录.md](docs/交接记录.md)，其中记录了接手基线、本轮改动、验证结果和未完成事项。两者即使在同一 APP 中运行，也不共享会话记忆。
 最新进展见 [第六轮交接记录](docs/交接记录-第六轮.md)：界面改版 0.6.0、安卓专用签名；阶段验收见 [docs/阶段验收-0.5.md](docs/阶段验收-0.5.md)。第五轮（电脑版 0.5.0 收尾、安卓版首个 APK）见 [第五轮记录](docs/交接记录-第五轮.md)。百度验证码见 [第四轮](docs/交接记录-第四轮.md)，转存恢复见 [第三轮](docs/交接记录-第三轮.md)，真实分享验证见 [第二轮](docs/交接记录-第二轮.md)。
